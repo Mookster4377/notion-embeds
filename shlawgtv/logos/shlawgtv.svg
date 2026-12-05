@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 90" width="300" height="90">
+  <rect x="3" y="3" width="294" height="84" rx="18" fill="#0b1a2e" fill-opacity="0.55" stroke="#4ea8ff" stroke-width="4"/>
+  <text x="150" y="60" text-anchor="middle"
+        font-family="Arial Black, Arial, Helvetica, sans-serif" font-weight="900" font-size="40"
+        letter-spacing="1" fill="#ffffff">SHLAWG<tspan fill="#4ea8ff" dx="6">TV</tspan></text>
+</svg>

@@ -1,0 +1,12 @@
+{
+  "name": "ShlawgTV",
+  "breaks": { "ads": 1, "everyMinutes": 10 },
+  "shows": [
+    { "title": "Pure Tomfoolery", "youtube": "https://www.youtube.com/playlist?list=PLXzSbdbQUsH8", "folder": "youtube" }
+  ],
+  "movies": [],
+  "commercials": [
+    { "title": "ShlawgTV promo", "card": "You're watching ShlawgTV", "sub": "Back to the show in a moment", "seconds": 6 },
+    { "title": "Stay tuned", "card": "Stay tuned", "sub": "More Pure Tomfoolery after this", "seconds": 5 }
+  ]
+}

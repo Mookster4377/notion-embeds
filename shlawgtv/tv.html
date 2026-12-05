@@ -1,0 +1,2146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShlawgTV</title>
+<style>
+  :root {
+    --bg: #15161a; --panel: #1f2026; --line: #2e3038; --text: #e8e8ec;
+    --muted: #9a9ba6; --accent: #4ea8ff; --hover: #292b33; --live: #ff5a4f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 1fr 340px; grid-template-rows: 100vh; height: 100vh;
+    overflow: hidden;
+  }
+  /* min-height: 0 lets the screen shrink to the window instead of growing to fit a tall video */
+  main { display: flex; flex-direction: column; padding: 20px; gap: 12px; min-width: 0; min-height: 0; }
+  h1 { margin: 0; font-size: 20px; letter-spacing: .02em; }
+  h1 span { color: var(--accent); }
+  .screen {
+    position: relative; flex: 1 1 0; background: #000; border-radius: 10px;
+    overflow: hidden; min-height: 160px;
+  }
+  /* the video always fills the screen box and scales to fit inside it (tall or wide) */
+  video {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; background: #000;
+  }
+  #yt-wrap { position: absolute; inset: 0; background: #000; }
+  #yt-wrap[hidden] { display: none; }
+  #yt-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #tt-wrap { position: absolute; inset: 0; background: #000; }
+  #tt-wrap[hidden] { display: none; }
+  #tt-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .toast {
+    position: absolute; left: 12px; bottom: 56px; background: rgba(0,0,0,.75); color: #fff;
+    font-size: 13px; padding: 6px 12px; border-radius: 6px; pointer-events: none;
+    opacity: 0; transition: opacity .3s;
+  }
+  .toast.show { opacity: 1; }
+  /* channel logo ("bug") in the bottom-right corner; sits above YouTube's control bar */
+  .logo-bug {
+    position: absolute; right: 18px; bottom: 60px; width: 110px; height: auto; max-width: 28%;
+    pointer-events: none; opacity: 0; transition: opacity .6s;
+  }
+  .logo-bug.show { opacity: var(--logo-opacity, .85); }
+  .screen:fullscreen { border-radius: 0; }
+  /* timeline under the video showing where commercials will come */
+  .break-bar { display: flex; flex-direction: column; gap: 6px; }
+  .break-bar[hidden] { display: none; }
+  .bb-track { position: relative; height: 8px; background: var(--line); border-radius: 4px; margin-top: 4px; }
+  .bb-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 4px; }
+  .bb-sb { position: absolute; top: 0; bottom: 0; background: #00d400; opacity: .75; }
+  .bb-mark {
+    position: absolute; top: -4px; width: 4px; height: 16px; margin-left: -2px;
+    background: var(--live); border-radius: 2px; box-shadow: 0 0 0 1px var(--bg);
+  }
+  .bb-mark.end { margin-left: -4px; }
+  .bb-text { font-size: 13px; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; }
+  .bb-text b { color: var(--text); font-weight: 600; }
+  #bb-legend { display: inline-flex; gap: 12px; }
+  .bb-key { display: inline-flex; align-items: center; gap: 5px; }
+  .bb-key i { display: inline-block; width: 4px; height: 12px; border-radius: 2px; background: var(--live); }
+  .bb-key i.sb { width: 12px; height: 6px; background: #00d400; }
+  .screen-msg {
+    position: absolute; inset: 0; display: grid; place-content: center; gap: 14px;
+    color: var(--muted); text-align: center; padding: 20px; pointer-events: none;
+    background: #000;
+  }
+  .screen-msg[hidden] { display: none; }
+  .screen-msg button {
+    pointer-events: auto; justify-self: center; background: var(--accent); color: #fff;
+    border: 0; border-radius: 8px; font: inherit; font-weight: 700; padding: 10px 22px; cursor: pointer;
+  }
+  .badge {
+    position: absolute; top: 12px; left: 12px; background: rgba(0,0,0,.65); color: #fff;
+    font-size: 12px; font-weight: 700; letter-spacing: .06em; padding: 3px 8px; border-radius: 4px;
+    pointer-events: none;
+  }
+  .badge[hidden] { display: none; }
+  .now { color: var(--muted); min-height: 1.45em; }
+  .now b { color: var(--text); font-weight: 600; }
+  .upnext { color: var(--muted); font-size: 13px; min-height: 1.3em; margin-top: -8px; }
+  aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 12px 0; }
+  .section-title {
+    margin: 14px 16px 6px; font-size: 12px; text-transform: uppercase;
+    letter-spacing: .08em; color: var(--muted);
+  }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .entry {
+    display: block; width: 100%; text-align: left; background: none; border: 0;
+    color: inherit; font: inherit; padding: 7px 16px; cursor: pointer;
+  }
+  .entry:hover { background: var(--hover); }
+  .entry.playing { color: var(--accent); font-weight: 600; }
+  .folder-header {
+    display: flex; align-items: center; gap: 8px; width: 100%; background: none;
+    border: 0; color: var(--text); font: inherit; font-weight: 600;
+    padding: 7px 16px; cursor: pointer; text-align: left;
+  }
+  .folder-header:hover { background: var(--hover); }
+  .folder-header .arrow { display: inline-block; width: 10px; transition: transform .15s; color: var(--muted); }
+  .folder-header[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+  .folder-header .count { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 13px; }
+  .folder-items .entry { padding-left: 36px; }
+  .folder-items[hidden] { display: none; }
+  .yt-row { display: flex; align-items: center; gap: 12px; padding: 2px 16px 6px 36px; }
+  .folder-items .yt-row { padding-left: 54px; }
+  .yt-toggle {
+    display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0;
+    color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; text-align: left;
+  }
+  .yt-shuffle {
+    background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--muted);
+    font: inherit; font-size: 12px; padding: 2px 10px; cursor: pointer; white-space: nowrap;
+  }
+  .yt-shuffle:hover { color: var(--text); border-color: var(--muted); }
+  .yt-shuffle.active { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .yt-toggle:hover { color: var(--text); }
+  .yt-toggle .arrow { display: inline-block; width: 10px; transition: transform .15s; }
+  .yt-toggle[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+  .yt-videos { list-style: none; margin: 0 0 6px; padding: 0; }
+  .yt-videos[hidden] { display: none; }
+  .yt-videos .entry.yt-video { padding: 4px 16px 4px 54px; font-size: 14px; color: var(--muted); }
+  .folder-items .yt-videos .entry.yt-video { padding-left: 72px; }
+  .yt-videos .entry.yt-video:hover { color: var(--text); }
+  .yt-videos .entry.yt-video.playing { color: var(--accent); font-weight: 600; }
+  .yt-loading { padding: 4px 16px 4px 54px; font-size: 13px; color: var(--muted); }
+  .slot { display: flex; gap: 10px; padding: 5px 16px; }
+  .slot time { color: var(--muted); min-width: 5.2em; font-variant-numeric: tabular-nums; }
+  .slot.on-now { color: var(--live); font-weight: 600; }
+  .slot.on-now time { color: var(--live); }
+  .error { margin: 16px; color: #ff8a80; }
+  .empty { margin: 16px; color: var(--muted); }
+  .topbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .topbar h1 { margin-right: auto; }
+  .ch-num {
+    font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 700;
+    min-width: 3.2em; text-align: right;
+  }
+  .remote { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  /* Phones and narrow windows: screen on top (tall enough for 9:16 TikTok-style video),
+     guide underneath, and the page scrolls. */
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; overflow: auto; }
+    main { padding: 12px; min-height: auto; }
+    /* the screen takes the shape of what's playing: wide (16:9, e.g. YouTube) or tall (9:16, e.g. TikTok) */
+    .screen { flex: none; height: calc((100vw - 24px) * 9 / 16); min-height: 180px; }
+    .screen[data-shape="tall"] { height: min(72vh, calc((100vw - 24px) * 16 / 9)); }
+    aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+    .remote button, .remote select { padding: 5px 8px; }
+  }
+  .remote button, .remote select {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; font: inherit; padding: 5px 10px; cursor: pointer; white-space: nowrap;
+  }
+  .remote button:hover, .remote select:hover { background: var(--hover); }
+  .remote button:disabled { opacity: .4; cursor: default; }
+  .remote [hidden] { display: none; }
+  #live-btn.active { border-color: var(--live); color: var(--live); font-weight: 700; }
+  /* title cards and pictures (commercials or shows that stay on screen for a few seconds) */
+  .still { position: absolute; inset: 0; background: #000; display: flex; align-items: center; justify-content: center; }
+  .still[hidden] { display: none; }
+  .still img { width: 100%; height: 100%; object-fit: contain; }
+  .still img[hidden] { display: none; }
+  .card {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 16px; text-align: center; background: radial-gradient(circle at center, #1d2f4d 0%, #06080d 75%);
+  }
+  .card[hidden] { display: none; }
+  .card-title { font-size: clamp(26px, 6vw, 64px); font-weight: 800; margin-bottom: 10px; color: #fff; }
+  .card-sub { font-size: clamp(15px, 2.4vw, 26px); color: var(--muted); }
+  /* the browser started it muted (e.g. inside a Notion page): one tap turns the sound on */
+  .sound-btn {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3;
+    background: var(--accent); color: #fff; border: 0; border-radius: 999px; font: inherit; font-weight: 700;
+    padding: 8px 18px; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.5); white-space: nowrap;
+  }
+  .sound-btn[hidden] { display: none; }
+  /* ?guide=0 or the Guide button: the screen gets the whole width (handy in a Notion embed) */
+  body.no-guide { grid-template-columns: 1fr; }
+  body.no-guide aside { display: none; }
+  #guide-btn.active { border-color: var(--accent); color: var(--accent); }
+  /* background music: a track that repeats under everything */
+  #music-btn.active { border-color: var(--accent); color: var(--accent); }
+  .music-panel {
+    display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; font-size: 14px;
+  }
+  .music-panel[hidden] { display: none; }
+  .mp-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .music-panel input[type=text] {
+    flex: 1 1 220px; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; font: inherit; padding: 5px 8px;
+  }
+  .music-panel button, .mp-file {
+    background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    font: inherit; padding: 5px 10px; cursor: pointer; white-space: nowrap;
+  }
+  .music-panel button:hover, .mp-file:hover { background: var(--hover); }
+  .music-panel button[hidden] { display: none; }
+  .mp-now { color: var(--muted); flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mp-now b { color: var(--text); font-weight: 600; }
+  .mp-vol { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  .mp-err { color: #ff8a80; }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1><span id="channel-name">ShlawgTV</span></h1>
+    <div class="remote" id="remote" hidden>
+      <button id="live-btn" title="Watch what's on now" hidden>● LIVE</button>
+      <span class="ch-num" id="ch-num"></span>
+      <button id="ch-down" title="Previous channel (↓)" aria-label="Previous channel">CH ▼</button>
+      <button id="ch-up" title="Next channel (↑)" aria-label="Next channel">CH ▲</button>
+      <select id="ch-select" aria-label="Choose channel"></select>
+      <button id="skip-btn" title="Skip (→)">Skip ⏭</button>
+      <button id="guide-btn" title="Show or hide the guide (G)">☰ Guide</button>
+      <button id="music-btn" title="Background music that repeats">🎵 Music</button>
+      <button id="fs-btn" title="Full screen, with the channel logo (F)">⛶ Full screen</button>
+    </div>
+  </div>
+  <div class="music-panel" id="music-panel" hidden>
+    <div class="mp-row">
+      <input id="music-url" type="text" placeholder="Paste a YouTube or audio link (mp3, m4a…)" autocomplete="off" aria-label="Music link">
+      <button id="music-use">Use link</button>
+      <label class="mp-file">📁 Choose a file<input id="music-file" type="file" accept="audio/*,video/*" hidden></label>
+    </div>
+    <div class="mp-row">
+      <span class="mp-now" id="music-now">No music. Add a link or a file, and it repeats under everything.</span>
+      <label class="mp-vol">Volume <input id="music-vol" type="range" min="0" max="100" value="40" aria-label="Music volume"></label>
+      <button id="music-toggle" hidden>⏸ Pause</button>
+      <button id="music-clear" hidden>✕ Remove</button>
+    </div>
+  </div>
+  <div class="screen">
+    <video id="player" controls playsinline controlslist="nofullscreen"></video>
+    <div id="yt-wrap" hidden><div id="yt-player"></div></div>
+    <div id="tt-wrap" hidden></div>
+    <div class="still" id="still" hidden>
+      <img id="still-img" alt="" hidden>
+      <div class="card" id="card" hidden><div class="card-title" id="card-title"></div><div class="card-sub" id="card-sub"></div></div>
+    </div>
+    <div class="badge" id="badge" hidden></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <img class="logo-bug" id="logo-bug" alt="" hidden>
+    <div class="screen-msg" id="screen-msg"><span id="screen-text">Pick something from the guide to start watching.</span></div>
+    <button class="sound-btn" id="sound-btn" hidden>🔊 Turn sound on</button>
+  </div>
+  <div class="break-bar" id="break-bar" hidden>
+    <div class="bb-track" id="bb-track"><div class="bb-fill" id="bb-fill"></div></div>
+    <div class="bb-text"><span id="bb-status"></span><span id="bb-legend"></span></div>
+  </div>
+  <div class="now" id="now"></div>
+  <div class="upnext" id="upnext"></div>
+</main>
+<aside id="guide" aria-label="Channel guide"></aside>
+
+<script src="pook-schedule.js"></script>
+<script>
+const S = window.PookSchedule;
+const CHANNEL_LIST_FILE = "channels.json";
+const FALLBACK_CHANNEL_FILE = "test-channel.json"; // used if channels.json is missing
+const STORAGE_KEY = "pookTv.lastChannel";
+const LIVE_KEY = "pookTv.liveOn";     // remembers whether you turned live mode off
+const SECTIONS = [
+  ["shows", "Shows"],
+  ["movies", "Movies"],
+  ["commercials", "Commercials"],
+];
+
+const player = document.getElementById("player");
+const screenMsg = document.getElementById("screen-msg");
+const screenText = document.getElementById("screen-text");
+const badge = document.getElementById("badge");
+const nowEl = document.getElementById("now");
+const upNextEl = document.getElementById("upnext");
+const guide = document.getElementById("guide");
+const liveBtn = document.getElementById("live-btn");
+
+let channel = null;       // the loaded channel file
+let channelFile = "";
+let playlist = [];        // every guide entry in order: { entry, btn }
+let mode = "idle";        // "idle" | "live" | "ondemand"
+let timeline = null;      // { segments, total }
+let segIndex = -1;
+let liveSlot = null;      // the schedule slot live mode is showing
+let liveCache = null;     // timeline for the current slot, so re-syncs are instant
+let session = 0;          // bumps on every change so slow async work can tell it's stale
+let pausedAt = null;
+let liveOn = true;        // your on/off choice for live mode, saved between visits
+const params = new URLSearchParams(location.search);
+if (params.get("guide") === "0") document.body.classList.add("no-guide");
+
+// The name to show for anything in a channel file.
+function entryLabel(e) { return (e && (e.title || e.card || e.src || e.youtube || e.tiktok)) || ""; }
+try { liveOn = localStorage.getItem(LIVE_KEY) !== "off"; } catch {}
+
+// ---------- Video lengths ----------
+// Live TV needs to know how long each video is to work out what's on "right now".
+const durationCache = new Map();
+let activeProbes = 0;
+const probeQueue = [];
+function runProbe(src, resolve) {
+  activeProbes++;
+  const v = document.createElement("video");
+  v.preload = "metadata";
+  v.muted = true;
+  let finished = false;
+  const done = d => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    v.removeAttribute("src");
+    v.load();
+    resolve(d);
+    activeProbes--;
+    if (probeQueue.length) runProbe(...probeQueue.shift());
+  };
+  const timer = setTimeout(() => done(null), 10000);
+  v.addEventListener("loadedmetadata", () => done(Number.isFinite(v.duration) ? v.duration : null), { once: true });
+  v.addEventListener("error", () => done(null), { once: true });
+  v.src = src;
+}
+function getDuration(src) {
+  if (!durationCache.has(src)) {
+    durationCache.set(src, new Promise(resolve => {
+      if (activeProbes < 6) runProbe(src, resolve); else probeQueue.push([src, resolve]);
+    }));
+  }
+  return durationCache.get(src);
+}
+
+// ---------- Guide ----------
+// Split a list into entries with no folder (kept in place, as before)
+// and a Map of folder name -> entries, in the order folders first appear.
+function groupByFolder(entries) {
+  const loose = [];
+  const folders = new Map();
+  for (const entry of entries) {
+    const folder = typeof entry.folder === "string" ? entry.folder.trim() : "";
+    if (!folder) { loose.push(entry); continue; }
+    if (!folders.has(folder)) folders.set(folder, []);
+    folders.get(folder).push(entry);
+  }
+  return { loose, folders };
+}
+
+function entryButton(entry) {
+  const li = document.createElement("li");
+  const btn = document.createElement("button");
+  btn.className = "entry";
+  btn.textContent = entryLabel(entry);
+  // A YouTube video with no title in the channel file: use YouTube's title.
+  const ytInfo = S.isYouTube(entry) && !entry.title ? S.parseYouTube(entry.youtube) : null;
+  if (ytInfo && ytInfo.video) getVideoTitle(ytInfo.video).then(t => {
+    if (!t) return;
+    entry.title = t;
+    btn.textContent = t;
+    if (!yt && timeline) updateUpNext();
+  });
+  playlist.push({ entry, btn });
+  btn.addEventListener("click", () => playOnDemand(entry));
+  li.appendChild(btn);
+  if (S.isYouTube(entry)) addPlaylistVideoList(entry, li);
+  return li;
+}
+
+// Under a YouTube playlist in the guide: a "▶ 61 videos" line that opens the full list.
+// Click a video to start the playlist from there.
+function addPlaylistVideoList(entry, li) {
+  const info = S.parseYouTube(entry.youtube);
+  if (!info || !info.list) return;
+  const toggle = document.createElement("button");
+  toggle.className = "yt-toggle";
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.innerHTML = `<span class="arrow">▶</span><span class="label">Videos</span>`;
+  const label = toggle.querySelector(".label");
+  const shuffleBtn = document.createElement("button");
+  shuffleBtn.className = "yt-shuffle";
+  shuffleBtn.textContent = "🔀 Shuffle";
+  shuffleBtn.title = "Play this playlist in a random order";
+  shuffleBtn.ytEntry = entry;
+  shuffleBtn.addEventListener("click", () => playOnDemand(entry, { ytShuffle: true }));
+  const row = document.createElement("div");
+  row.className = "yt-row";
+  row.append(toggle, shuffleBtn);
+  const list = document.createElement("ol");
+  list.className = "yt-videos";
+  list.hidden = true;
+  li.append(row, list);
+
+  const idsPromise = getPlaylistIds(info.list);
+  idsPromise.then(ids => { label.textContent = ids.length ? `${ids.length} videos` : "Couldn't load videos"; })
+    .catch(() => { label.textContent = "Couldn't load videos"; });
+
+  let filled = false;
+  toggle.addEventListener("click", async () => {
+    const open = toggle.getAttribute("aria-expanded") === "true";
+    toggle.setAttribute("aria-expanded", String(!open));
+    list.hidden = open;
+    if (open || filled) return;
+    filled = true;
+    list.innerHTML = `<li class="yt-loading">Loading videos…</li>`;
+    let ids = [];
+    try { ids = await idsPromise; } catch {}
+    list.innerHTML = "";
+    if (!ids.length) {
+      list.innerHTML = `<li class="yt-loading">Couldn't load this playlist. It may be private or empty.</li>`;
+      filled = false;
+      return;
+    }
+    ids.forEach((id, i) => {
+      const item = document.createElement("li");
+      const b = document.createElement("button");
+      b.className = "entry yt-video";
+      b.dataset.vid = id;
+      b.ytEntry = entry;
+      b.textContent = `${i + 1}. …`;
+      b.addEventListener("click", () => playOnDemand(entry, { ytStart: i }));
+      item.appendChild(b);
+      list.appendChild(item);
+      getVideoTitle(id).then(t => { b.textContent = `${i + 1}. ${t || "Unavailable video"}`; });
+    });
+    markPlaylistVideo();
+  });
+}
+
+// Highlight the playlist video that's playing right now.
+function markPlaylistVideo() {
+  const vid = yt && !yt.inAd ? yt.ids[yt.i] : null;
+  for (const b of guide.querySelectorAll(".yt-video")) {
+    b.classList.toggle("playing", !!vid && b.dataset.vid === vid && b.ytEntry === yt.seg.entry);
+  }
+  for (const b of guide.querySelectorAll(".yt-shuffle")) {
+    const on = !!yt && yt.shuffled && b.ytEntry === yt.seg.entry;
+    b.classList.toggle("active", on);
+    b.textContent = on ? "🔀 Shuffling" : "🔀 Shuffle";
+  }
+}
+
+function folderGroup(name, entries, id) {
+  const wrap = document.createElement("li");
+  const header = document.createElement("button");
+  header.className = "folder-header";
+  header.setAttribute("aria-expanded", "true");
+  header.setAttribute("aria-controls", id);
+  header.innerHTML = `<span class="arrow">▶</span><span class="name"></span><span class="count"></span>`;
+  header.querySelector(".name").textContent = name;
+  header.querySelector(".count").textContent = entries.length;
+
+  const items = document.createElement("ul");
+  items.className = "folder-items";
+  items.id = id;
+  entries.forEach(e => items.appendChild(entryButton(e)));
+
+  header.addEventListener("click", () => {
+    const open = header.getAttribute("aria-expanded") === "true";
+    header.setAttribute("aria-expanded", String(!open));
+    items.hidden = open;
+  });
+
+  wrap.append(header, items);
+  return wrap;
+}
+
+function fmtTime(date) {
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+function slotLabel(slot) {
+  if (!slot) return "";
+  if (slot.title) return slot.title;
+  return slot.folder + (slot.shuffle ? " (shuffled)" : "");
+}
+
+function renderSchedule() {
+  const old = document.getElementById("schedule-section");
+  if (old) old.remove();
+  if (!hasSchedule()) return;
+  const now = new Date();
+  const today = S.todaysSlots(channel.schedule, now);
+  const current = S.findCurrentSlot(channel.schedule, now);
+  const section = document.createElement("div");
+  section.id = "schedule-section";
+  const title = document.createElement("div");
+  title.className = "section-title";
+  title.textContent = "Today's schedule";
+  const list = document.createElement("ul");
+  if (!today.length) {
+    const li = document.createElement("li");
+    li.className = "slot";
+    li.textContent = "Nothing scheduled today.";
+    list.appendChild(li);
+  }
+  for (const item of today) {
+    const li = document.createElement("li");
+    li.className = "slot";
+    if (current && current.slot === item.slot && +current.start === +item.start) li.classList.add("on-now");
+    const t = document.createElement("time");
+    t.textContent = fmtTime(item.start);
+    const label = document.createElement("span");
+    label.textContent = slotLabel(item.slot);
+    li.append(t, label);
+    list.appendChild(li);
+  }
+  section.append(title, list);
+  guide.prepend(section);
+}
+
+function renderGuide() {
+  guide.innerHTML = "";
+  playlist = [];
+  let folderId = 0;
+  for (const [key, label] of SECTIONS) {
+    const entries = Array.isArray(channel[key]) ? channel[key] : [];
+    if (!entries.length) continue;
+    const title = document.createElement("div");
+    title.className = "section-title";
+    title.textContent = label;
+    const list = document.createElement("ul");
+    const { loose, folders } = groupByFolder(entries);
+    loose.forEach(e => list.appendChild(entryButton(e)));
+    for (const [name, items] of folders) {
+      list.appendChild(folderGroup(name, items, `folder-${key}-${folderId++}`));
+    }
+    guide.append(title, list);
+  }
+  renderSchedule();
+  if (!playlist.length && !hasSchedule()) guide.innerHTML = `<p class="empty">No videos on this channel yet.</p>`;
+}
+
+function highlight(entry) {
+  for (const p of playlist) p.btn.classList.toggle("playing", p.entry === entry);
+}
+
+// ---------- Screen messages ----------
+function showMessage(text, buttonLabel, onClick) {
+  screenText.textContent = text;
+  const oldBtn = screenMsg.querySelector("button");
+  if (oldBtn) oldBtn.remove();
+  if (buttonLabel) {
+    const b = document.createElement("button");
+    b.textContent = buttonLabel;
+    b.addEventListener("click", onClick);
+    screenMsg.appendChild(b);
+  }
+  screenMsg.hidden = false;
+}
+function hideMessage() { screenMsg.hidden = true; }
+
+function stopVideo() {
+  stopYouTube();
+  stopTikTok();
+  stopStill();
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+  timeline = null;
+  segIndex = -1;
+  badge.hidden = true;
+  highlight(null);
+}
+
+function tryPlay() {
+  player.muted = isMuted();
+  player.play().catch(err => {
+    if (!err || err.name !== "NotAllowedError") return;
+    // Browsers won't play sound until you tap the page. Play it muted instead, with a sound button.
+    if (!player.muted) {
+      needSound();
+      return player.play().catch(e2 => { if (e2 && e2.name === "NotAllowedError") showTuneIn(); });
+    }
+    showTuneIn();
+  });
+}
+function showTuneIn() {
+  showMessage("Ready to watch.", "▶ Tune in", () => {
+    hideMessage();
+    soundOn();
+    if (mode === "live") goLive(); else player.play().catch(() => {});
+  });
+}
+
+// ---------- Playing a timeline ----------
+function hasBreaks() { return !!S.parseBreaks(channel && channel.breaks); }
+function hasSchedule() { return !!(channel && Array.isArray(channel.schedule) && channel.schedule.length); }
+function isCommercial(entry) { return (channel.commercials || []).includes(entry); }
+
+function playSegment(index, delta = 0) {
+  const seg = timeline && timeline.segments[index];
+  if (!seg) return onTimelineEnd();
+  segIndex = index;
+  if (tt) stopTikTok();
+  if (seg.kind === "tiktok") { if (yt) stopYouTube(); return playTikTokSegment(seg, session); }
+  if (seg.kind === "youtube") return playYouTubeSegment(seg, session);
+  if (yt) stopYouTube();
+  if (seg.still) {
+    const my = session;
+    showStill(seg.entry, seg.to - seg.from - delta, () => { if (my === session) advance(); });
+    updateNowPlaying(seg);
+    return;
+  }
+  setScreen("video");
+  hideMessage();
+  const target = seg.from + delta;
+  const abs = new URL(seg.src, location.href).href;
+  if (player.src !== abs) player.src = seg.src;
+  const seek = () => { if (Math.abs(player.currentTime - target) > 0.5) player.currentTime = target; };
+  if (player.readyState >= 1) seek(); else player.addEventListener("loadedmetadata", seek, { once: true });
+  tryPlay();
+  updateNowPlaying(seg);
+}
+
+function nextProgramAfter(index) {
+  const segs = timeline ? timeline.segments : [];
+  const cur = segs[index];
+  for (let i = index + 1; i < segs.length; i++) {
+    if (segs[i].kind !== "ad" && segs[i].entry !== cur.entry) return segs[i].entry;
+  }
+  return null;
+}
+
+function updateNowPlaying(seg) {
+  nowEl.innerHTML = "";
+  const b = document.createElement("b");
+  b.textContent = entryLabel(seg.entry);
+  if (seg.kind === "ad") {
+    nowEl.innerHTML = "<b>Commercial break</b>"; // the commercial's own title stays hidden
+    badge.textContent = "COMMERCIAL";
+    badge.hidden = false;
+  } else {
+    const extra = (seg.entry.folder ? ` (${seg.entry.folder})` : "") +
+      (seg.parts > 1 ? ` · part ${seg.part} of ${seg.parts}` : "");
+    nowEl.append(mode === "live" ? "On now: " : "Now playing: ", b, extra);
+    badge.hidden = true;
+  }
+  if (mode === "live") { badge.textContent = seg.kind === "ad" ? "LIVE · COMMERCIAL" : "● LIVE"; badge.hidden = false; }
+  highlight(seg.kind === "ad" ? null : seg.entry);
+  updateUpNext();
+}
+
+function updateUpNext() {
+  let text = "";
+  if (mode === "live" && liveSlot) {
+    if (liveSlot.next && liveSlot.end) text = `Up next at ${fmtTime(liveSlot.end)}: ${slotLabel(liveSlot.next)}`;
+  } else if (timeline && segIndex >= 0) {
+    const next = nextProgramAfter(segIndex);
+    if (next) text = `Up next: ${entryLabel(next)}`;
+  }
+  upNextEl.textContent = text;
+}
+
+function onTimelineEnd() {
+  if (mode === "live") {
+    if (liveSlot && liveSlot.slot.repeat) return goLive();
+    return offAir();
+  }
+  stopVideo();
+  mode = "idle";
+  nowEl.textContent = "";
+  upNextEl.textContent = "";
+  showMessage("That's the end of the list. Pick something else from the guide.");
+}
+
+function advance() {
+  if (!timeline || segIndex < 0) return;
+  playSegment(segIndex + 1);
+}
+
+// Tall (9:16) or wide video? On phones the screen changes shape to match.
+player.addEventListener("loadedmetadata", () => {
+  if (!ytWrap.hidden || !player.videoWidth) return;
+  screenEl.dataset.shape = player.videoHeight > player.videoWidth ? "tall" : "wide";
+});
+
+player.addEventListener("timeupdate", () => {
+  if (yt) return; // a commercial between YouTube videos
+  const seg = timeline && timeline.segments[segIndex];
+  // only for video files: a YouTube or TikTok segment has no src
+  if (!seg || !seg.src || player.seeking) return;
+  // stop at the end of this part (for a mid-show break) instead of the end of the file
+  if (seg.to < player.duration - 0.5 && player.currentTime >= seg.to - 0.25) advance();
+});
+player.addEventListener("ended", () => {
+  if (yt) { if (yt.inAd) ytPlayAd(); return; }
+  const seg = timeline && timeline.segments[segIndex];
+  if (seg && seg.src && new URL(seg.src, location.href).href === player.src) advance();
+});
+player.addEventListener("error", () => {
+  if (!player.getAttribute("src")) return;
+  if (yt) { if (yt.inAd) ytPlayAd(); return; } // skip a broken commercial
+  const seg = timeline && timeline.segments[segIndex];
+  if (seg && !seg.src) return; // YouTube or TikTok is on screen; not this player's problem
+  if (seg) {
+    // skip anything else that uses the same broken file
+    let i = segIndex + 1;
+    while (timeline.segments[i] && timeline.segments[i].src === seg.src) i++;
+    if (timeline.segments[i]) return playSegment(i);
+  }
+  showMessage(`Couldn't load ${player.getAttribute("src")}`);
+});
+// (a pause because something else took over the screen doesn't count)
+player.addEventListener("pause", () => { if (!player.ended && player.style.visibility !== "hidden") pausedAt = Date.now(); });
+player.addEventListener("play", () => {
+  // Live TV doesn't pause: after a pause, jump back to what's on now.
+  if (mode === "live" && pausedAt && Date.now() - pausedAt > 3000) { pausedAt = null; goLive(); }
+  pausedAt = null;
+});
+
+// ---------- YouTube ----------
+// YouTube videos play in YouTube's own embedded player. Pook TV steps through
+// a playlist one video at a time so it can put commercial breaks in between.
+const ytWrap = document.getElementById("yt-wrap");
+let ytApiPromise = null;
+let ytPlayerPromise = null;
+let ytPlayer = null;
+let yt = null;            // { seg, ids, i, my, inAd, adQueue, pendingI }
+
+// Which player is on screen: "video" (files), "youtube" or "tiktok".
+function setScreen(which) {
+  if (which === "youtube") screenEl.dataset.shape = "wide"; // regular YouTube is 16:9
+  if (which === "tiktok") screenEl.dataset.shape = "tall";  // TikTok is 9:16
+  ytWrap.hidden = which !== "youtube";
+  ttWrap.hidden = which !== "tiktok";
+  stillEl.hidden = which !== "still";
+  if (which !== "still" && still) { clearTimeout(still.timer); still = null; }
+  player.style.visibility = which === "video" ? "visible" : "hidden";
+  if (which !== "video") player.pause();
+  if (which !== "youtube" && ytPlayer && ytPlayer.pauseVideo) { try { ytPlayer.pauseVideo(); } catch {} }
+}
+
+function loadYouTubeApi() {
+  if (!ytApiPromise) {
+    ytApiPromise = new Promise((resolve, reject) => {
+      if (window.YT && window.YT.Player) return resolve();
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { if (prev) prev(); resolve(); };
+      const s = document.createElement("script");
+      s.src = "https://www.youtube.com/iframe_api";
+      s.onerror = () => { ytApiPromise = null; reject(new Error("Couldn't reach YouTube. Check your internet connection.")); };
+      document.head.appendChild(s);
+    });
+  }
+  return ytApiPromise;
+}
+
+function getYtPlayer() {
+  if (!ytPlayerPromise) {
+    ytPlayerPromise = loadYouTubeApi().then(() => new Promise(resolve => {
+      const p = new YT.Player("yt-player", {
+        width: "100%", height: "100%",
+        // fs: 0 hides YouTube's own full-screen button; Pook TV's keeps the logo on screen
+        playerVars: { playsinline: 1, rel: 0, fs: 0, origin: location.origin },
+        events: {
+          onReady: () => { ytPlayer = p; resolve(p); },
+          onStateChange: e => ytStateChange(e.data),
+          onError: e => ytError(e.data),
+        },
+      });
+    })).catch(err => { ytPlayerPromise = null; throw err; });
+  }
+  return ytPlayerPromise;
+}
+
+// The video IDs in a playlist. Uses a hidden helper player so the main player isn't disturbed.
+const ytIdsCache = new Map();
+function getPlaylistIds(list) {
+  if (!ytIdsCache.has(list)) {
+    const job = loadYouTubeApi().then(() => new Promise(resolve => {
+      const holder = document.createElement("div");
+      holder.style.cssText = "position:absolute;left:-9999px;top:0;width:200px;height:120px;overflow:hidden;";
+      const target = document.createElement("div");
+      holder.appendChild(target);
+      document.body.appendChild(holder);
+      const p = new YT.Player(target, {
+        width: 200, height: 120,
+        playerVars: { origin: location.origin },
+        events: {
+          onReady: async () => {
+            const ids = await ytPlaylistIds(p, list);
+            try { p.destroy(); } catch {}
+            holder.remove();
+            resolve(ids);
+          },
+        },
+      });
+    }));
+    ytIdsCache.set(list, job.then(
+      ids => { if (!ids.length) ytIdsCache.delete(list); return ids; },
+      err => { ytIdsCache.delete(list); throw err; }
+    ));
+  }
+  return ytIdsCache.get(list);
+}
+
+// Video titles from YouTube, six at a time.
+const ytTitleCache = new Map();
+let titleActive = 0;
+const titleQueue = [];
+function getVideoTitle(id) {
+  if (!ytTitleCache.has(id)) {
+    ytTitleCache.set(id, new Promise(resolve => {
+      const run = () => {
+        titleActive++;
+        const url = "https://www.youtube.com/oembed?format=json&url=" +
+          encodeURIComponent("https://www.youtube.com/watch?v=" + id);
+        fetch(url)
+          .then(r => (r.ok ? r.json() : null))
+          .then(j => (j && j.title) || "")
+          .catch(() => "")
+          .then(title => {
+            titleActive--;
+            resolve(title);
+            if (titleQueue.length) titleQueue.shift()();
+          });
+      };
+      if (titleActive < 6) run(); else titleQueue.push(run);
+    }));
+  }
+  return ytTitleCache.get(id);
+}
+
+// Ask YouTube for the list of videos in a playlist.
+function ytPlaylistIds(p, list) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = ids => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      resolve(ids || []);
+    };
+    const timer = setTimeout(() => finish(p.getPlaylist()), 15000);
+    const poll = setInterval(() => {
+      const ids = p.getPlaylist();
+      if (ids && ids.length) finish(ids);
+    }, 300);
+    p.cuePlaylist({ list, listType: "playlist" });
+  });
+}
+
+async function playYouTubeSegment(seg, my) {
+  stopYouTube();
+  setScreen("youtube");
+  showMessage("Loading YouTube…");
+  let p;
+  try { p = await getYtPlayer(); }
+  catch (err) { if (my === session) { setScreen("video"); showMessage(err.message); } return; }
+  if (my !== session) return;
+  let ids = [];
+  try { ids = seg.youtube.list ? await getPlaylistIds(seg.youtube.list) : [seg.youtube.video]; } catch {}
+  if (my !== session) return;
+  if (!ids.length) {
+    setScreen("video");
+    showMessage("Couldn't load that YouTube playlist. It may be private, empty or deleted.");
+    return;
+  }
+  const shuffled = !!seg.shuffle && ids.length > 1;
+  if (shuffled) ids = S.shuffle(ids, Math.random); // a new random order each time you press Shuffle
+  yt = { seg, ids, i: 0, my, inAd: false, adQueue: [], pendingI: 0, resumeAt: null, nextCut: Infinity, breaking: false, shuffled };
+  ytLoad(Math.min(Math.max(0, seg.startIndex || 0), ids.length - 1));
+}
+
+// Seconds between mid-video breaks for YouTube, or Infinity when they're off.
+function ytBreakStep() {
+  const breaks = S.parseBreaks(channel && channel.breaks);
+  return breaks && breaks.everyMinutes > 0 ? breaks.everyMinutes * 60 : Infinity;
+}
+
+// ---------- SponsorBlock ----------
+// Skips sponsor segments in YouTube videos using SponsorBlock's community
+// database (sponsor.ajay.app). Only the first 4 characters of a scrambled
+// (hashed) video ID are sent, so SponsorBlock can't tell exactly what you watch.
+const SB_DEFAULT = ["sponsor", "selfpromo", "interaction"];
+const SB_LABELS = {
+  sponsor: "sponsor", selfpromo: "self-promotion", interaction: "subscribe reminder",
+  intro: "intro", outro: "outro", preview: "preview", filler: "filler",
+  music_offtopic: "non-music section",
+};
+const sbCache = new Map();
+const toastEl = document.getElementById("toast");
+let toastTimer = null;
+
+function showToast(text, ms = 2500) {
+  toastEl.textContent = text;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), ms);
+}
+
+// Categories to skip for this channel, or null when SponsorBlock is off.
+function sbCategories() {
+  const v = channel && channel.sponsorblock;
+  if (v === false) return null;
+  if (Array.isArray(v) && v.length) return v;
+  return SB_DEFAULT;
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function getSponsorSegments(videoId, cats) {
+  const key = videoId + "|" + cats.join(",");
+  if (!sbCache.has(key)) {
+    sbCache.set(key, (async () => {
+      const q = `categories=${encodeURIComponent(JSON.stringify(cats))}&actionTypes=${encodeURIComponent('["skip"]')}`;
+      try {
+        let list = [];
+        if (window.crypto && crypto.subtle) {
+          const prefix = (await sha256Hex(videoId)).slice(0, 4);
+          const r = await fetch(`https://sponsor.ajay.app/api/skipSegments/${prefix}?${q}`);
+          if (r.status === 404) return [];          // nothing submitted for these videos
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const hit = (await r.json()).find(v => v.videoID === videoId);
+          list = hit ? hit.segments : [];
+        } else {
+          // crypto.subtle only exists on localhost/https, e.g. not on a TV using your computer's address
+          const r = await fetch(`https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&${q}`);
+          if (r.status === 404) return [];
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          list = await r.json();
+        }
+        return list
+          .filter(s => !s.actionType || s.actionType === "skip")
+          .map(s => ({ start: s.segment[0], end: s.segment[1], category: s.category }))
+          .filter(s => s.end > s.start)
+          .sort((a, b) => a.start - b.start);
+      } catch {
+        sbCache.delete(key); // try again next time
+        return [];
+      }
+    })());
+  }
+  return sbCache.get(key);
+}
+
+// Four times a second: jump past a sponsor segment if we're inside one.
+setInterval(() => {
+  if (!yt || yt.inAd || !ytPlayer || !yt.sponsor || !yt.sponsor.length) return;
+  let t;
+  try {
+    if (ytPlayer.getPlayerState() !== YT.PlayerState.PLAYING) return;
+    t = ytPlayer.getCurrentTime();
+  } catch { return; }
+  const seg = yt.sponsor.find(s => t >= s.start && t < s.end - 0.3);
+  if (!seg) return;
+  ytPlayer.seekTo(seg.end, true);
+  showToast(`Skipped ${SB_LABELS[seg.category] || seg.category} (SponsorBlock)`);
+}, 250);
+
+function ytLoad(i) {
+  yt.i = i;
+  yt.inAd = false;
+  yt.resumeAt = null;
+  yt.nextCut = ytBreakStep();
+  yt.sponsor = [];
+  const cats = sbCategories();
+  if (cats) {
+    const current = yt;
+    getSponsorSegments(yt.ids[i], cats).then(segs => {
+      if (yt === current && yt.i === i) yt.sponsor = segs;
+    });
+  }
+  setScreen("youtube");
+  hideMessage();
+  // Nobody has tapped the page yet (e.g. it opened inside Notion): start muted, which is always allowed.
+  if (!isMuted() && !hasActivated()) needSound();
+  try { if (isMuted() || ytLocked) ytPlayer.mute(); else ytPlayer.unMute(); } catch {}
+  ytPlayer.loadVideoById(yt.ids[i]);
+  ytWatchStart();
+  updateYtNowPlaying();
+}
+
+function updateYtNowPlaying() {
+  if (!yt) return;
+  const entry = yt.seg.entry;
+  let videoTitle = "";
+  try { videoTitle = (ytPlayer.getVideoData() || {}).title || ""; } catch {}
+  nowEl.innerHTML = "";
+  const b = document.createElement("b");
+  b.textContent = entry.title || entry.youtube;
+  const count = yt.ids.length > 1
+    ? ` · ${yt.shuffled ? "shuffled, " : ""}video ${yt.i + 1} of ${yt.ids.length}` : "";
+  nowEl.append("Now playing: ", b, count, videoTitle && videoTitle !== b.textContent ? ` · ${videoTitle}` : "");
+  badge.textContent = "YOUTUBE";
+  badge.hidden = true;
+  highlight(entry);
+  markPlaylistVideo();
+  if (yt.i + 1 < yt.ids.length) {
+    const current = yt, nextI = yt.i + 1;
+    upNextEl.textContent = `Up next: video ${nextI + 1} of ${yt.ids.length}`;
+    getVideoTitle(yt.ids[nextI]).then(title => {
+      if (title && yt === current && yt.i + 1 === nextI) upNextEl.textContent = `Up next: ${title}`;
+    });
+  } else updateUpNext();
+}
+
+function ytStateChange(state) {
+  if (!yt || yt.my !== session || yt.inAd) return;
+  if (state === YT.PlayerState.PLAYING) { ytStarted(); updateYtNowPlaying(); }
+  if (state === YT.PlayerState.ENDED) ytNext(false);
+}
+
+// 100 = video removed or private, 101/150 = uploader doesn't allow embedding.
+function ytError() {
+  if (!yt || yt.my !== session || yt.inAd) return;
+  ytNext(true);
+}
+
+async function ytNext(skipBreak) {
+  const nextI = yt.i + 1;
+  if (nextI >= yt.ids.length) {
+    stopYouTube();
+    return advance();
+  }
+  const breaks = S.parseBreaks(channel.breaks);
+  if (!skipBreak && breaks) {
+    const my = yt.my;
+    const ads = await pickBreak();
+    if (!yt || my !== session) return;
+    if (ads.length) {
+      yt.pendingI = nextI;
+      yt.adQueue = ads;
+      return ytPlayAd();
+    }
+  }
+  ytLoad(nextI);
+}
+
+async function pickAds(count) {
+  const pool = (channel.commercials || []).filter(e => !S.isOnline(e) && (e.src || S.isCard(e)));
+  const ok = [];
+  for (const e of pool) if (S.isStill(e) || await getDuration(e.src)) ok.push(e);
+  const picks = [];
+  for (let i = 0; i < count && ok.length; i++) {
+    let pick = ok[Math.floor(Math.random() * ok.length)];
+    if (ok.length > 1 && pick === picks[picks.length - 1]) pick = ok[(ok.indexOf(pick) + 1) % ok.length];
+    picks.push(pick);
+  }
+  return picks;
+}
+
+// The first and last video of each break ("bumpers"), when they're switched on.
+// Pickers are kept per channel so "shuffle": false goes through the list in order.
+const bumperPickers = new WeakMap();
+async function pickBumper(role) {
+  const bump = S.parseBreaks(channel.breaks)?.bumpers;
+  if (!bump) return null;
+  let pickers = bumperPickers.get(channel);
+  if (!pickers) {
+    const usable = async list => {
+      const ok = [];
+      for (const e of list) if (await getDuration(e.src)) ok.push(e);
+      return ok;
+    };
+    pickers = {
+      first: S.makePicker(await usable(bump.first), bump.shuffle),
+      last: S.makePicker(await usable(bump.last), bump.shuffle),
+    };
+    bumperPickers.set(channel, pickers);
+  }
+  return pickers[role]();
+}
+
+// A whole commercial break: [first bumper] + commercials + [last bumper].
+async function pickBreak() {
+  const breaks = S.parseBreaks(channel.breaks);
+  if (!breaks) return [];
+  const ads = await pickAds(breaks.ads);
+  if (!ads.length) return [];
+  const first = await pickBumper("first");
+  const last = await pickBumper("last");
+  return [first, ...ads, last].filter(Boolean);
+}
+
+// Every half second: is it time for a break in the middle of this YouTube video?
+// Like video files, there's no break in the last 2 minutes.
+setInterval(async () => {
+  if (!yt || yt.inAd || yt.breaking || !ytPlayer || yt.nextCut === Infinity) return;
+  let t = 0, d = 0, state = -1;
+  try { t = ytPlayer.getCurrentTime(); d = ytPlayer.getDuration(); state = ytPlayer.getPlayerState(); } catch { return; }
+  if (state !== YT.PlayerState.PLAYING || t < yt.nextCut) return;
+  const step = ytBreakStep();
+  yt.nextCut = (Math.floor(t / step) + 1) * step; // skips cuts you jumped past
+  if (d > 0 && t > d - 120) return;
+  const my = yt.my;
+  yt.breaking = true;
+  const ads = await pickBreak();
+  if (!yt || my !== session) return;
+  yt.breaking = false;
+  if (!ads.length) return;
+  yt.resumeAt = t;
+  yt.adQueue = ads;
+  ytPlayAd();
+}, 500);
+
+function ytPlayAd() {
+  if (!yt) return;
+  const ad = yt.adQueue.shift();
+  if (!ad && yt.resumeAt != null) {
+    // back to the same YouTube video, where it paused
+    yt.inAd = false;
+    yt.resumeAt = null;
+    setScreen("youtube");
+    hideMessage();
+    badge.hidden = true;
+    try { if (isMuted() || ytLocked) ytPlayer.mute(); ytPlayer.playVideo(); } catch {}
+    ytWatchStart();
+    updateYtNowPlaying();
+    return;
+  }
+  if (!ad) return ytLoad(yt.pendingI);
+  yt.inAd = true;
+  if (S.isStill(ad)) {
+    const cur = yt;
+    showStill(ad, S.stillSeconds(ad), () => { if (yt === cur) ytPlayAd(); });
+  } else {
+    setScreen("video");
+    hideMessage();
+    player.src = ad.src;
+    tryPlay();
+  }
+  nowEl.innerHTML = "<b>Commercial break</b>";
+  badge.textContent = "COMMERCIAL";
+  badge.hidden = false;
+}
+
+function stopYouTube() {
+  yt = null;
+  markPlaylistVideo();
+  if (ytPlayer && ytPlayer.stopVideo) { try { ytPlayer.stopVideo(); } catch {} }
+  ytWrap.hidden = true;
+  player.style.visibility = "visible";
+}
+
+// ---------- TikTok ----------
+// TikTok links play in TikTok's official embedded player. It tells the page when
+// a video ends (so the next video or a commercial break can play) and how far along it is.
+const ttWrap = document.getElementById("tt-wrap");
+const TT_ORIGIN = "https://www.tiktok.com";
+let tt = null;            // { seg, my, iframe, t, d, started, done }
+
+function playTikTokSegment(seg, my) {
+  stopTikTok();
+  setScreen("tiktok");
+  hideMessage();
+  const params = new URLSearchParams({
+    autoplay: "1", loop: "0", controls: "1", progress_bar: "1", timestamp: "1",
+    music_info: "0", description: "0", rel: "0", closed_caption: "1",
+  });
+  const f = document.createElement("iframe");
+  f.src = `${TT_ORIGIN}/player/v1/${seg.tiktok}?${params}`;
+  f.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+  f.title = seg.entry.title || "TikTok video";
+  ttWrap.innerHTML = "";
+  ttWrap.appendChild(f);
+  tt = { seg, my, iframe: f, t: 0, d: 0, started: false, done: false };
+  updateNowPlaying(seg);
+  // If nothing has started after a while, the browser probably blocked autoplay.
+  setTimeout(() => {
+    if (tt && tt.my === my && tt.seg === seg && !tt.started) showToast("Press play on the TikTok to start it");
+  }, 8000);
+}
+
+function ttSend(type, value) {
+  if (!tt || !tt.iframe.contentWindow) return;
+  tt.iframe.contentWindow.postMessage({ type, value, "x-tiktok-player": true }, TT_ORIGIN);
+}
+
+// This TikTok is finished (or can't play): move on to the next thing in the timeline.
+function ttFinish() {
+  if (!tt || tt.done) return;
+  tt.done = true;
+  stopTikTok();
+  advance();
+}
+
+window.addEventListener("message", e => {
+  if (!tt || e.origin !== TT_ORIGIN || e.source !== tt.iframe.contentWindow) return;
+  let d = e.data;
+  if (typeof d === "string") { try { d = JSON.parse(d); } catch { return; } }
+  if (!d || typeof d !== "object") return;
+  const value = d.value !== undefined ? d.value : d;
+  switch (d.type) {
+    case "onPlayerReady":
+      ttSend("play"); // nudge it, in case autoplay was ignored
+      break;
+    case "onStateChange":
+      if (value === 1) tt.started = true;  // playing
+      if (value === 0) ttFinish();         // ended
+      break;
+    case "onCurrentTime":
+      tt.t = Number(value.currentTime) || 0;
+      tt.d = Number(value.duration) || 0;
+      if (tt.t > 0) tt.started = true;
+      break;
+    case "onPlayerError": {
+      const code = value && value.errorCode;
+      if (code === 3002) { showToast("Press play on the TikTok to start it"); break; } // autoplay blocked
+      showToast("This TikTok can't play (removed, private or blocked), skipping it");
+      ttFinish();
+      break;
+    }
+  }
+});
+
+function stopTikTok() {
+  tt = null;
+  ttWrap.innerHTML = "";
+  ttWrap.hidden = true;
+  player.style.visibility = "visible";
+}
+
+// ---------- Title cards and pictures ----------
+// Shown for a set number of seconds ("seconds" in the channel file), then the next thing plays.
+const stillEl = document.getElementById("still");
+const stillImg = document.getElementById("still-img");
+const cardEl = document.getElementById("card");
+let still = null;         // { entry, len, startedAt, timer }
+
+function showStill(entry, seconds, onDone) {
+  setScreen("still");
+  stopStill();
+  stillEl.hidden = false;
+  hideMessage();
+  if (S.isCard(entry)) {
+    document.getElementById("card-title").textContent = entry.card;
+    document.getElementById("card-sub").textContent = entry.sub || "";
+    cardEl.hidden = false;
+    stillImg.hidden = true;
+    stillImg.removeAttribute("src");
+  } else {
+    stillImg.src = entry.src;
+    stillImg.hidden = false;
+    cardEl.hidden = true;
+  }
+  const len = Math.max(0.5, seconds || 0);
+  const me = { entry, len, startedAt: Date.now(), timer: 0 };
+  me.timer = setTimeout(() => { if (still === me) { still = null; onDone(); } }, len * 1000);
+  still = me;
+}
+function stillLeft() { return still ? Math.max(0, still.len - (Date.now() - still.startedAt) / 1000) : 0; }
+function stopStill() {
+  if (still) clearTimeout(still.timer);
+  still = null;
+  stillEl.hidden = true;
+}
+
+// ---------- Sound ----------
+// Browsers only autoplay without sound until you tap the page, and inside an embed (a Notion page)
+// YouTube may want a tap on the YouTube video itself. So things start muted when they have to,
+// with a "Turn sound on" button, and sound comes on at your first tap or key press.
+const soundBtn = document.getElementById("sound-btn");
+let forcedMute = false;   // the browser wouldn't allow sound yet
+let userMuted = false;    // you pressed M
+let ytLocked = false;     // YouTube refused sound until its own video is tapped
+let gestured = false;
+let ytStartTimer = null, ytCheckTimer = null;
+
+function isMuted() { return forcedMute || userMuted; }
+function hasActivated() {
+  return gestured || !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
+}
+function ytOnScreen() { return !!(yt && !yt.inAd && ytPlayer && !ytWrap.hidden); }
+
+function applySound() {
+  player.muted = isMuted();
+  applyMusicMute();
+  const ytNeedsTap = ytLocked && !userMuted && ytOnScreen();
+  soundBtn.hidden = !(forcedMute || ytNeedsTap);
+  soundBtn.textContent = !forcedMute && ytNeedsTap ? "🔊 Tap the video once for YouTube sound" : "🔊 Turn sound on";
+  soundBtn.style.pointerEvents = !forcedMute && ytNeedsTap ? "none" : "";
+  if (ytOnScreen()) {
+    try {
+      if (isMuted() || ytLocked) ytPlayer.mute();
+      else { ytPlayer.unMute(); ytPlayer.setVolume(100); checkYtSound(); }
+    } catch {}
+  }
+}
+function needSound() { if (!forcedMute) { forcedMute = true; applySound(); } }
+function soundOn() { if (forcedMute) { forcedMute = false; applySound(); } }
+function toggleMute() {
+  if (forcedMute) return soundOn();
+  userMuted = !userMuted;
+  applySound();
+  showToast(userMuted ? "Sound off (M)" : "Sound on");
+}
+soundBtn.addEventListener("click", soundOn);
+document.addEventListener("pointerdown", () => { gestured = true; soundOn(); }, true);
+document.addEventListener("keydown", e => {
+  if (e.key === "m" || e.key === "M") return; // M toggles on its own
+  gestured = true;
+  soundOn();
+}, true);
+
+function ytIsGoing() {
+  try {
+    const st = ytPlayer.getPlayerState();
+    return st === YT.PlayerState.PLAYING || st === YT.PlayerState.BUFFERING || st === YT.PlayerState.ENDED;
+  } catch { return true; }
+}
+// If a YouTube video hasn't started after a few seconds, nudge it muted; if it still won't, ask for a tap.
+function ytWatchStart() {
+  clearTimeout(ytStartTimer);
+  const cur = yt;
+  ytStartTimer = setTimeout(() => {
+    if (yt !== cur || !ytOnScreen() || document.hidden || ytIsGoing()) return;
+    needSound();
+    try { ytPlayer.mute(); ytPlayer.playVideo(); } catch {}
+    ytStartTimer = setTimeout(() => {
+      if (yt === cur && ytOnScreen() && !ytIsGoing()) showToast("▶ Tap the video to start it", 8000);
+    }, 4000);
+  }, 4000);
+}
+// It's playing: turn the sound on if it should be, then check the browser let it.
+function ytStarted() {
+  clearTimeout(ytStartTimer);
+  try { if (!isMuted() && !ytLocked && ytPlayer.isMuted()) { ytPlayer.unMute(); ytPlayer.setVolume(100); checkYtSound(); } } catch {}
+}
+function checkYtSound() {
+  clearTimeout(ytCheckTimer);
+  if (isMuted() || ytLocked) return;
+  ytCheckTimer = setTimeout(() => {
+    if (!ytOnScreen() || isMuted() || ytLocked) return;
+    let st, m;
+    try { st = ytPlayer.getPlayerState(); m = ytPlayer.isMuted(); } catch { return; }
+    if (st === YT.PlayerState.BUFFERING) return checkYtSound();
+    if ((st === YT.PlayerState.PLAYING && !m) || st === YT.PlayerState.ENDED) return; // sound works
+    // Paused or muted by the browser: keep it playing muted until the video itself is tapped.
+    ytLocked = true;
+    try { ytPlayer.mute(); ytPlayer.playVideo(); } catch {}
+    applySound();
+  }, 1500);
+}
+// A tap on the YouTube video moves focus into its frame: notice that, then take focus back for the keys.
+window.addEventListener("blur", () => setTimeout(() => {
+  const a = document.activeElement;
+  if (!a || a.tagName !== "IFRAME" || !ytWrap.contains(a)) return;
+  gestured = true;
+  forcedMute = false;
+  if (ytOnScreen() && ytLocked && !userMuted) {
+    try { ytPlayer.unMute(); ytPlayer.setVolume(100); ytPlayer.playVideo(); } catch {}
+    setTimeout(() => {
+      try {
+        if (ytPlayer.getPlayerState() === YT.PlayerState.PLAYING && !ytPlayer.isMuted()) {
+          ytLocked = false;
+          showToast("YouTube sound is on");
+        } else { ytPlayer.mute(); ytPlayer.playVideo(); }
+      } catch {}
+      applySound();
+    }, 800);
+  } else applySound();
+  setTimeout(() => { if (document.activeElement === a) { a.blur(); window.focus(); } }, 300);
+}, 0));
+
+// ---------- Skip and back ----------
+function skip() {
+  if (mode === "live") return showToast("Live TV can't skip. Turn live off to pick what to watch.");
+  if (tt) return ttFinish();
+  if (yt) {
+    if (yt.inAd) { stopStill(); player.pause(); return ytPlayAd(); }
+    return ytNext(true);
+  }
+  if (!timeline || segIndex < 0) return;
+  const segs = timeline.segments, cur = segs[segIndex];
+  if (cur.kind === "ad") return advance();
+  let i = segIndex + 1;
+  while (segs[i] && (segs[i].kind === "ad" || segs[i].entry === cur.entry)) i++;
+  playSegment(i);
+}
+// Back: to the start of what's playing, or (in its first few seconds) to the one before.
+function back() {
+  if (mode === "live") return;
+  let ytStart = false;      // in the first seconds of the first video of a YouTube item
+  if (yt && !yt.inAd) {
+    let t = 0;
+    try { t = ytPlayer.getCurrentTime(); } catch {}
+    if (t > 5) { try { ytPlayer.seekTo(0, true); } catch {} yt.nextCut = ytBreakStep(); return; }
+    if (yt.i > 0) return ytLoad(yt.i - 1);
+    ytStart = true;
+  }
+  if (!timeline || segIndex < 0) return;
+  const segs = timeline.segments;
+  const startOf = i => { while (i > 0 && segs[i - 1].kind !== "ad" && segs[i - 1].entry === segs[i].entry) i--; return i; };
+  const prevProgram = i => { i--; while (i >= 0 && segs[i].kind === "ad") i--; return i >= 0 ? startOf(i) : -1; };
+  const cur = segs[segIndex];
+  if (cur.kind === "ad") { const p = prevProgram(segIndex); return playSegment(p >= 0 ? p : 0); }
+  const start = startOf(segIndex);
+  const elapsed = ytStart ? 0 : cur.still ? cur.length - stillLeft() : cur.src ? player.currentTime : 99;
+  const p = prevProgram(start);
+  playSegment(elapsed > 5 || p < 0 ? start : p);
+}
+document.getElementById("skip-btn").addEventListener("click", skip);
+
+// ---------- Guide on/off ----------
+const guideBtn = document.getElementById("guide-btn");
+function updateGuideBtn() { guideBtn.classList.toggle("active", !document.body.classList.contains("no-guide")); }
+function toggleGuide() { document.body.classList.toggle("no-guide"); updateGuideBtn(); }
+guideBtn.addEventListener("click", toggleGuide);
+updateGuideBtn();
+
+// ---------- Pause when nobody's looking ----------
+// Switching tabs, or scrolling the Notion page so the TV is out of view, pauses it (?pause=0 turns this off).
+// Live TV jumps back to what's on now when you return.
+let away = false, awayPaused = null;
+function setAway(on) {
+  if (params.get("pause") === "0" || on === away) return;
+  away = on;
+  updateMusicPlayback();
+  if (on) {
+    awayPaused = { video: !player.paused && player.style.visibility !== "hidden", yt: false };
+    if (awayPaused.video) player.pause();
+    if (yt && !yt.inAd && ytPlayer) {
+      try { if (ytPlayer.getPlayerState() === YT.PlayerState.PLAYING) { ytPlayer.pauseVideo(); awayPaused.yt = true; } } catch {}
+    }
+    return;
+  }
+  const was = awayPaused;
+  awayPaused = null;
+  if (mode === "live") return goLive();
+  if (was && was.video) tryPlay();
+  if (was && was.yt) { try { ytPlayer.playVideo(); } catch {} }
+}
+document.addEventListener("visibilitychange", () => setAway(document.hidden));
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver(list => {
+    const e = list[list.length - 1];
+    if (!document.hidden) setAway(!e.isIntersecting);
+  }).observe(document.querySelector(".screen"));
+}
+
+// ---------- Background music ----------
+// A track that repeats under everything: a YouTube video or playlist, an audio link, or a file
+// from this device. Set it with 🎵 Music (remembered on this device), or in a channel file:
+//   "music": "https://www.youtube.com/watch?v=…"   or   "music": { "src": "music/theme.mp3", "volume": 40 }
+// Your own pick on this device wins over the channel's.
+const MUSIC_KEY = "shlawgTv.music";      // { kind: "link", src } | { kind: "file", name }
+const MUSIC_VOL_KEY = "shlawgTv.musicVolume";
+const musicPanel = document.getElementById("music-panel");
+const musicBtn = document.getElementById("music-btn");
+const musicUrl = document.getElementById("music-url");
+const musicNow = document.getElementById("music-now");
+const musicVol = document.getElementById("music-vol");
+const musicToggle = document.getElementById("music-toggle");
+const musicClear = document.getElementById("music-clear");
+const musicAudio = new Audio();
+musicAudio.loop = true;
+musicAudio.preload = "auto";
+let music = null;          // { src, yt, label, fromChannel }
+let musicPausedByYou = false;
+let musicYt = null, musicYtPromise = null, musicYtReady = false;
+let musicObjectUrl = null;
+let musicVolume = 40;
+try { const v = Number(localStorage.getItem(MUSIC_VOL_KEY)); if (localStorage.getItem(MUSIC_VOL_KEY) !== null && v >= 0 && v <= 100) musicVolume = v; } catch {}
+musicVol.value = String(musicVolume);
+
+// Files picked on this device are kept in the browser's storage, so they're still there next time.
+function musicDb() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open("shlawgtv", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function musicDbDo(mode, fn) {
+  const db = await musicDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("files", mode);
+    const req = fn(tx.objectStore("files"));
+    tx.oncomplete = () => resolve(req && req.result);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function musicSaved() { try { return JSON.parse(localStorage.getItem(MUSIC_KEY) || "null"); } catch { return null; } }
+function saveMusicChoice(v) { try { if (v) localStorage.setItem(MUSIC_KEY, JSON.stringify(v)); else localStorage.removeItem(MUSIC_KEY); } catch {} }
+
+function getMusicYt() {
+  if (!musicYtPromise) {
+    musicYtPromise = loadYouTubeApi().then(() => new Promise(resolve => {
+      const holder = document.createElement("div");
+      holder.style.cssText = "position:absolute;left:-9999px;top:0;width:200px;height:200px;overflow:hidden;";
+      const target = document.createElement("div");
+      holder.appendChild(target);
+      document.body.appendChild(holder);
+      const p = new YT.Player(target, {
+        width: 200, height: 200,
+        playerVars: { playsinline: 1, rel: 0, controls: 0, origin: location.origin },
+        events: {
+          onReady: () => { musicYt = p; musicYtReady = true; resolve(p); },
+          onStateChange: e => {
+            if (!music || !music.yt) return;
+            if (e.data === YT.PlayerState.ENDED && !music.yt.list) { try { p.seekTo(0, true); p.playVideo(); } catch {} }
+            if (e.data === YT.PlayerState.PLAYING) {
+              music.started = true;
+              let t = "";
+              try { t = (p.getVideoData() || {}).title || ""; } catch {}
+              if (t && music.yt.list) { music.label = t; renderMusic(); }
+            }
+          },
+          onError: e => {
+            if (!music || !music.yt) return;
+            const blocked = e.data === 101 || e.data === 150;
+            if (music.yt.list && !blocked) { try { p.nextVideo(); } catch {} return; }
+            music.error = blocked ? "The uploader doesn't allow this video to play outside YouTube. Try another link."
+              : "Couldn't play that YouTube link. It may be private or removed.";
+            renderMusic();
+          },
+        },
+      });
+    })).catch(err => { musicYtPromise = null; throw err; });
+  }
+  return musicYtPromise;
+}
+
+function stopMusic() {
+  musicAudio.pause();
+  musicAudio.removeAttribute("src");
+  musicAudio.load();
+  if (musicYt) { try { musicYt.stopVideo(); } catch {} }
+  if (musicObjectUrl) { URL.revokeObjectURL(musicObjectUrl); musicObjectUrl = null; }
+  music = null;
+}
+
+// Start a track. `src` is a link or a path; `file` is a File/Blob from this device.
+async function setMusic({ src, file, name, fromChannel = false }) {
+  stopMusic();
+  musicPausedByYou = false;
+  const m = { src: src || "", yt: null, label: name || "", fromChannel, error: "", started: false };
+  if (file) {
+    musicObjectUrl = URL.createObjectURL(file);
+    m.src = musicObjectUrl;
+    m.label = name || file.name || "Music file";
+  } else {
+    const info = S.parseYouTube(src);
+    if (info && (info.video || info.list)) m.yt = info;
+    else if (!m.label) m.label = decodeURIComponent(String(src).split(/[?#]/)[0].split("/").pop() || src);
+  }
+  music = m;
+  if (!m.yt) { musicAudio.src = m.src; musicAudio.load(); }
+  if (m.yt) {
+    if (m.yt.video) getVideoTitle(m.yt.video).then(t => { if (music === m && t) { m.label = t; renderMusic(); } });
+    if (!m.label) m.label = m.yt.list ? "YouTube playlist" : "YouTube video";
+    try { await getMusicYt(); } catch (err) { if (music === m) { m.error = err.message; renderMusic(); } return; }
+    if (music !== m) return;
+    try {
+      if (m.yt.list) { musicYt.loadPlaylist({ list: m.yt.list, listType: "playlist" }); musicYt.setLoop(true); }
+      else musicYt.loadVideoById(m.yt.video);
+    } catch {}
+  }
+  applyMusicVolume();
+  applyMusicMute();
+  updateMusicPlayback();
+  renderMusic();
+}
+
+function musicShouldPlay() { return !!music && !music.error && !musicPausedByYou && !away; }
+
+function updateMusicPlayback() {
+  if (!music) return;
+  if (music.yt) {
+    if (!musicYtReady) return;
+    try {
+      const st = musicYt.getPlayerState();
+      if (musicShouldPlay()) { if (st !== YT.PlayerState.PLAYING && st !== YT.PlayerState.BUFFERING) musicYt.playVideo(); }
+      else if (st === YT.PlayerState.PLAYING || st === YT.PlayerState.BUFFERING) musicYt.pauseVideo();
+    } catch {}
+  } else if (musicShouldPlay()) {
+    // Browsers may wait for your first tap before playing sound; the tap listener below retries.
+    musicAudio.play().then(() => { if (music) { music.started = true; renderMusic(); } }).catch(() => {});
+  } else musicAudio.pause();
+  renderMusic();
+}
+
+function applyMusicVolume() {
+  musicAudio.volume = musicVolume / 100;
+  if (musicYtReady) { try { musicYt.setVolume(musicVolume); } catch {} }
+}
+function applyMusicMute() {
+  const m = userMuted;          // M mutes the music too
+  musicAudio.muted = m;
+  if (musicYtReady) { try { if (m) musicYt.mute(); else musicYt.unMute(); } catch {} }
+}
+
+function renderMusic() {
+  musicBtn.classList.toggle("active", !!music && !music.error && !musicPausedByYou);
+  musicToggle.hidden = musicClear.hidden = !music;
+  if (!music) {
+    musicNow.textContent = "No music. Add a link or a file, and it repeats under everything.";
+    musicNow.classList.remove("mp-err");
+    return;
+  }
+  musicToggle.textContent = musicPausedByYou ? "▶ Play" : "⏸ Pause";
+  musicClear.title = music.fromChannel ? "This music comes from the channel file" : "Stop and forget this music";
+  musicClear.hidden = music.fromChannel;
+  musicNow.classList.toggle("mp-err", !!music.error);
+  if (music.error) { musicNow.textContent = music.error; return; }
+  musicNow.innerHTML = "";
+  const b = document.createElement("b");
+  b.textContent = music.label;
+  const state = musicPausedByYou ? "Paused: " : "🔁 Repeating: ";
+  musicNow.append(state, b, music.fromChannel ? " (from this channel)" : "");
+}
+
+// The channel's own music, unless you picked something on this device.
+function applyChannelMusic() {
+  if (musicSaved()) return;
+  const v = channel && channel.music;
+  const src = typeof v === "string" ? v : v && v.src;
+  if (!src) { if (music && music.fromChannel) { stopMusic(); renderMusic(); } return; }
+  if (music && music.fromChannel && music.src === src) return; // same track: keep it going across channels
+  if (v && typeof v === "object" && Number(v.volume) >= 0 && v.volume !== "" && localStorage.getItem(MUSIC_VOL_KEY) === null) {
+    musicVolume = Math.min(100, Number(v.volume));
+    musicVol.value = String(musicVolume);
+  }
+  setMusic({ src, name: v && v.title, fromChannel: true });
+}
+
+musicBtn.addEventListener("click", () => {
+  musicPanel.hidden = !musicPanel.hidden;
+  if (!musicPanel.hidden && !music) musicUrl.focus();
+});
+function useMusicLink() {
+  const src = musicUrl.value.trim();
+  if (!src) return musicUrl.focus();
+  saveMusicChoice({ kind: "link", src });
+  musicDbDo("readwrite", st => st.delete("music")).catch(() => {});
+  musicUrl.value = "";
+  setMusic({ src });
+}
+document.getElementById("music-use").addEventListener("click", useMusicLink);
+musicUrl.addEventListener("keydown", e => { if (e.key === "Enter") useMusicLink(); });
+document.getElementById("music-file").addEventListener("change", async e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  saveMusicChoice({ kind: "file", name: file.name });
+  try { await musicDbDo("readwrite", st => st.put(file, "music")); } catch {}
+  setMusic({ file, name: file.name });
+});
+musicVol.addEventListener("input", () => {
+  musicVolume = Number(musicVol.value);
+  try { localStorage.setItem(MUSIC_VOL_KEY, String(musicVolume)); } catch {}
+  applyMusicVolume();
+});
+musicToggle.addEventListener("click", () => { musicPausedByYou = !musicPausedByYou; updateMusicPlayback(); });
+musicClear.addEventListener("click", () => {
+  saveMusicChoice(null);
+  musicDbDo("readwrite", st => st.delete("music")).catch(() => {});
+  stopMusic();
+  renderMusic();
+  applyChannelMusic();
+});
+// Your first tap or key press lets the browser play sound: start the music if it was waiting.
+for (const ev of ["pointerdown", "keydown"]) {
+  document.addEventListener(ev, () => { if (music && musicShouldPlay()) setTimeout(updateMusicPlayback, 0); }, true);
+}
+// A file that won't play
+musicAudio.addEventListener("error", () => {
+  if (!music || music.yt || !musicAudio.getAttribute("src")) return;
+  music.error = "Couldn't play that. Use an audio file or link (mp3, m4a, ogg, wav) or a YouTube link.";
+  renderMusic();
+});
+
+// What you picked last time on this device.
+(async () => {
+  const saved = musicSaved();
+  if (!saved) return;
+  if (saved.kind === "link" && saved.src) return setMusic({ src: saved.src });
+  if (saved.kind === "file") {
+    let file = null;
+    try { file = await musicDbDo("readonly", st => st.get("music")); } catch {}
+    if (file) setMusic({ file, name: saved.name });
+    else saveMusicChoice(null);
+  }
+})();
+renderMusic();
+
+// ---------- Channel logo ----------
+// A logo in the bottom-right corner during shows (not commercials).
+// Set it in channels.json for every channel, or in a channel file for just that one.
+const logoEl = document.getElementById("logo-bug");
+let defaultLogo = null;   // "logo" from channels.json
+
+function currentLogo() {
+  const v = channel && channel.logo !== undefined ? channel.logo : defaultLogo;
+  if (!v) return null;
+  const cfg = typeof v === "string" ? { image: v } : v;
+  return cfg && cfg.image ? cfg : null;
+}
+
+function applyLogo() {
+  const cfg = currentLogo();
+  if (!cfg) { logoEl.hidden = true; logoEl.classList.remove("show"); return; }
+  if (logoEl.getAttribute("src") !== cfg.image) logoEl.src = cfg.image;
+  logoEl.style.width = (Number(cfg.size) > 0 ? Number(cfg.size) : 110) + "px";
+  const op = Number(cfg.opacity);
+  logoEl.style.setProperty("--logo-opacity", op > 0 && op <= 1 ? op : 0.85);
+  logoEl.hidden = false;
+  updateLogoVisibility();
+}
+
+function programOnScreen() {
+  if (tt) return true;
+  if (yt) return !yt.inAd;
+  if (still) { const s = timeline && timeline.segments[segIndex]; return !!(s && s.kind === "program"); }
+  const seg = timeline && timeline.segments[segIndex];
+  return !!(seg && seg.kind === "program" && player.getAttribute("src") && screenMsg.hidden);
+}
+
+// "every": 60, "showFor": 20 -> visible for 20 seconds out of every 60. Leave them out to keep it on.
+function updateLogoVisibility() {
+  const cfg = currentLogo();
+  let show = !!cfg && programOnScreen();
+  if (show) {
+    const every = Number(cfg.every) || 0;
+    const showFor = Number(cfg.showFor) || 0;
+    if (every > 0 && showFor > 0 && showFor < every) show = (Date.now() / 1000) % every < showFor;
+  }
+  logoEl.classList.toggle("show", show);
+}
+setInterval(updateLogoVisibility, 500);
+
+// ---------- Where the commercials are ----------
+// A bar under the video: red marks = commercial breaks, green = sponsor parts SponsorBlock skips.
+const bbBar = document.getElementById("break-bar");
+const bbTrack = document.getElementById("bb-track");
+const bbFill = document.getElementById("bb-fill");
+const bbStatus = document.getElementById("bb-status");
+const bbLegend = document.getElementById("bb-legend");
+let bbKey = "";
+
+function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const ss = String(s).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+function channelHasCommercials() {
+  return !!S.parseBreaks(channel && channel.breaks) &&
+    (channel.commercials || []).some(e => !S.isOnline(e) && e.src);
+}
+
+// What's playing and where its breaks are: { t, d, cuts, endBreak, sponsor, key } or { inAd, ... }.
+function breakInfo() {
+  if (tt) {
+    if (!(tt.d > 0)) return null;
+    const after = timeline && timeline.segments[segIndex + 1];
+    return { t: tt.t, d: tt.d, cuts: [], sponsor: [], endBreak: !!(after && after.kind === "ad"),
+      key: `tt|${tt.seg.tiktok}|${Math.round(tt.d)}` };
+  }
+  if (yt) {
+    if (yt.inAd) return { inAd: true, left: still ? stillLeft() : player.duration - player.currentTime, more: yt.adQueue.length };
+    let t, d;
+    try { t = ytPlayer.getCurrentTime(); d = ytPlayer.getDuration(); } catch { return null; }
+    if (!(d > 0)) return null;
+    const cuts = [];
+    const step = ytBreakStep();
+    // same rule as the player: a break every `everyMinutes`, but not in the last 2 minutes
+    if (channelHasCommercials() && step !== Infinity) for (let c = step; c <= d - 120; c += step) cuts.push(c);
+    const sponsor = yt.sponsor || [];
+    return {
+      t, d, cuts, sponsor,
+      endBreak: channelHasCommercials() && yt.i + 1 < yt.ids.length,
+      key: `${yt.ids[yt.i]}|${Math.round(d)}|${cuts.length}|${sponsor.length}`,
+    };
+  }
+  const segs = timeline ? timeline.segments : [];
+  const seg = segs[segIndex];
+  if (!seg) return null;
+  if (seg.kind === "ad") {
+    let more = 0;
+    for (let i = segIndex + 1; segs[i] && segs[i].kind === "ad"; i++) more++;
+    return { inAd: true, left: still ? stillLeft() : player.duration - player.currentTime, more };
+  }
+  if (seg.kind !== "program" || seg.still) return null;
+  const parts = segs.filter(s => s.kind === "program" && s.entry === seg.entry);
+  const last = parts[parts.length - 1];
+  const after = segs[segs.indexOf(last) + 1];
+  return {
+    t: player.currentTime, d: last.to, cuts: parts.slice(1).map(p => p.from), sponsor: [],
+    endBreak: !!(after && after.kind === "ad"),
+    key: `${seg.src}|${last.to}|${parts.length}`,
+  };
+}
+
+function drawBreakMarks(info) {
+  for (const el of [...bbTrack.querySelectorAll(".bb-mark, .bb-sb")]) el.remove();
+  for (const s of info.sponsor) {
+    const el = document.createElement("div");
+    el.className = "bb-sb";
+    el.style.left = `${(s.start / info.d) * 100}%`;
+    el.style.width = `${(Math.min(s.end, info.d) - s.start) / info.d * 100}%`;
+    el.title = `SponsorBlock skips ${fmtClock(s.start)}–${fmtClock(s.end)}`;
+    bbTrack.appendChild(el);
+  }
+  const marks = info.cuts.map(c => ({ at: c, end: false }));
+  if (info.endBreak) marks.push({ at: info.d, end: true });
+  for (const m of marks) {
+    const el = document.createElement("div");
+    el.className = "bb-mark" + (m.end ? " end" : "");
+    el.style.left = `${(m.at / info.d) * 100}%`;
+    el.title = m.end ? "Commercial at the end" : `Commercial at ${fmtClock(m.at)}`;
+    bbTrack.appendChild(el);
+  }
+  bbLegend.innerHTML = "";
+  if (marks.length) bbLegend.insertAdjacentHTML("beforeend", `<span class="bb-key"><i></i>commercial</span>`);
+  if (info.sponsor.length) bbLegend.insertAdjacentHTML("beforeend", `<span class="bb-key"><i class="sb"></i>sponsor (skipped)</span>`);
+}
+
+function updateBreakBar() {
+  const info = channel ? breakInfo() : null;
+  if (!info) { bbBar.hidden = true; bbKey = ""; return; }
+  bbBar.hidden = false;
+  if (info.inAd) {
+    bbTrack.style.visibility = "hidden";
+    bbLegend.innerHTML = "";
+    bbKey = "";
+    const more = info.more ? ` (then ${info.more} more)` : "";
+    bbStatus.innerHTML = `<b>Commercial break</b> · ${fmtClock(info.left)} left${more}`;
+    return;
+  }
+  bbTrack.style.visibility = "visible";
+  if (info.key !== bbKey) { bbKey = info.key; drawBreakMarks(info); }
+  bbFill.style.width = `${Math.min(100, (info.t / info.d) * 100)}%`;
+  const next = info.cuts.find(c => c > info.t + 0.5);
+  if (next != null) {
+    bbStatus.innerHTML = `Next commercial in <b>${fmtClock(next - info.t)}</b> (at ${fmtClock(next)} of ${fmtClock(info.d)})`;
+  } else if (info.endBreak) {
+    bbStatus.innerHTML = `Next commercial at the end of this video, in <b>${fmtClock(info.d - info.t)}</b>`;
+  } else {
+    bbStatus.textContent = channelHasCommercials() ? "No more commercials in this video" : "No commercials on this channel";
+  }
+}
+setInterval(updateBreakBar, 250);
+
+// Full screen for the whole screen area, so the logo (and notes) stay visible.
+const screenEl = document.querySelector(".screen");
+document.getElementById("fs-btn").addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (screenEl.requestFullscreen) screenEl.requestFullscreen().catch(() => {});
+});
+screenEl.addEventListener("dblclick", e => {
+  if (e.target === player || e.target === screenEl) document.getElementById("fs-btn").click();
+});
+
+// ---------- Watching on demand ----------
+async function playOnDemand(entry, opts = {}) {
+  const my = ++session;
+  mode = "ondemand";
+  liveSlot = null;
+  updateLiveButton();
+  stopVideo();
+  showMessage("Loading…");
+  nowEl.textContent = "";
+  upNextEl.textContent = "";
+  const breaks = S.parseBreaks(channel.breaks);
+  const start = playlist.findIndex(p => p.entry === entry);
+  // With commercial breaks on, commercials only play during breaks.
+  const rest = playlist.slice(start + 1).map(p => p.entry)
+    .filter(e => !(breaks && isCommercial(e)));
+  const tl = await S.buildTimeline({
+    items: [entry, ...rest], ads: channel.commercials || [], breaks, rand: Math.random, getDuration,
+  });
+  if (my !== session) return;
+  if (!tl.segments.length || tl.segments[0].entry !== entry) {
+    highlight(entry);
+    const ttInfo = S.isTikTok(entry) ? S.parseTikTok(entry.tiktok) : null;
+    showMessage(
+      S.isYouTube(entry) ? `That isn't a YouTube link ShlawgTV recognises: ${entry.youtube}`
+      : ttInfo && ttInfo.short ? "Short TikTok links (vm.tiktok.com) don't work here. Open the link in a browser and copy the full tiktok.com/@name/video/… address instead."
+      : S.isTikTok(entry) ? `That isn't a TikTok video link ShlawgTV recognises: ${entry.tiktok}`
+      : `Couldn't load ${entry.src}`);
+    return;
+  }
+  if (opts.ytStart != null && tl.segments[0].kind === "youtube") tl.segments[0].startIndex = opts.ytStart;
+  if (opts.ytShuffle && tl.segments[0].kind === "youtube") tl.segments[0].shuffle = true;
+  timeline = tl;
+  playSegment(0);
+}
+
+// ---------- Live TV ----------
+async function goLive() {
+  if (!hasSchedule()) return;
+  const my = ++session;
+  mode = "live";
+  pausedAt = null;
+  updateLiveButton();
+  const now = new Date();
+  const cur = S.findCurrentSlot(channel.schedule, now);
+  renderSchedule();
+  if (!cur) return offAir();
+  const key = channelFile + "|" + cur.start.toISOString();
+  if (!liveCache || liveCache.key !== key) {
+    if (!timeline) showMessage("Tuning in…");
+    const rand = S.seededRandom(key);
+    const all = S.resolveSlotItems(cur.slot, channel, rand);
+    // YouTube can't join partway through on a schedule, so live mode leaves it out.
+    const items = all.filter(e => !S.isOnline(e));
+    const tl = await S.buildTimeline({
+      items, ads: channel.commercials || [], breaks: S.parseBreaks(channel.breaks), rand, getDuration,
+    });
+    if (my !== session) return;
+    liveCache = { key, tl, youtubeSkipped: all.length - items.length };
+  }
+  liveSlot = cur;
+  timeline = liveCache.tl;
+  let offset = (Date.now() - cur.start) / 1000;
+  if (cur.slot.repeat && timeline.total > 0) offset %= timeline.total;
+  const spot = S.locate(timeline.segments, offset);
+  if (!spot) return offAir();
+  playSegment(spot.index, spot.delta);
+}
+
+function offAir() {
+  const cur = liveSlot || S.findCurrentSlot(channel.schedule, new Date());
+  liveSlot = cur;
+  stopVideo();
+  const nothing = cur && liveCache && liveCache.tl.segments.length === 0;
+  const next = cur && cur.next ? `Up next at ${fmtTime(cur.end)}: ${slotLabel(cur.next)}` : "";
+  let text = "Off air.";
+  if (nothing && liveCache.youtubeSkipped) text = `"${slotLabel(cur.slot)}" is on YouTube or TikTok, which don't play in live mode yet. Turn live off and pick it from the guide.`;
+  else if (nothing) text = `Nothing to play for "${slotLabel(cur.slot)}". Check that its video files exist.`;
+  else if (!cur) text = "Off air. Nothing is scheduled yet.";
+  showMessage(next ? `${text}\n${next}` : text);
+  screenText.style.whiteSpace = "pre-line";
+  nowEl.textContent = mode === "live" ? "Off air" : "";
+  upNextEl.textContent = "";
+  badge.textContent = "● LIVE";
+  badge.hidden = false;
+}
+
+function updateLiveButton() {
+  liveBtn.hidden = !hasSchedule();
+  const on = mode === "live";
+  liveBtn.classList.toggle("active", on);
+  liveBtn.textContent = on ? "● LIVE" : "○ LIVE";
+  liveBtn.setAttribute("aria-pressed", String(on));
+  liveBtn.title = on ? "Live is on. Click to turn it off" : "Live is off. Click to watch what's on now";
+}
+
+function setLiveOn(value) {
+  liveOn = value;
+  try { localStorage.setItem(LIVE_KEY, value ? "on" : "off"); } catch {}
+}
+
+function turnLiveOff() {
+  ++session;
+  mode = "idle";
+  liveSlot = null;
+  stopVideo();
+  updateLiveButton();
+  renderSchedule();
+  nowEl.textContent = "";
+  upNextEl.textContent = "";
+  showMessage("Live is off. Pick something from the guide to watch.");
+}
+
+liveBtn.addEventListener("click", () => {
+  if (mode === "live") { setLiveOn(false); turnLiveOff(); }
+  else { setLiveOn(true); goLive(); }
+});
+
+// Every few seconds: switch shows when the next time slot starts.
+setInterval(() => {
+  if (mode !== "live" || !channel) return;
+  const now = new Date();
+  if (liveSlot && liveSlot.end && now >= liveSlot.end) return goLive();
+  if (!liveSlot) {
+    const cur = S.findCurrentSlot(channel.schedule, now);
+    if (cur) goLive();
+  }
+}, 2000);
+
+// ---------- Channels ----------
+const remote = document.getElementById("remote");
+const chNum = document.getElementById("ch-num");
+const chSelect = document.getElementById("ch-select");
+const chUp = document.getElementById("ch-up");
+const chDown = document.getElementById("ch-down");
+const channelNameEl = document.getElementById("channel-name");
+
+let channels = [];        // [{ name, file }]
+let channelIndex = 0;
+
+function getJson(file) {
+  // no-cache: always pick up your latest edits to the channel files
+  return fetch(file, { cache: "no-cache" }).then(r => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json().catch(() => { throw new Error("the file isn't valid JSON, check for a missing or extra comma"); });
+  });
+}
+
+// A channel file in another folder (e.g. ?config=../channel.json) lists its videos and pictures
+// relative to that folder, so point them there. Channel files next to tv.html are left as they are.
+function rebasePaths(ch, file) {
+  const base = new URL(file, location.href);
+  if (new URL(".", base).href === new URL(".", location.href).href) return ch;
+  const fix = src => {
+    if (typeof src !== "string" || !src || /^[a-z][\w+.-]*:/i.test(src) || src.startsWith("/")) return src;
+    return new URL(src, base).href;
+  };
+  const fixEntry = e => (e && typeof e === "object" && e.src ? Object.assign({}, e, { src: fix(e.src) }) : e);
+  const out = Object.assign({}, ch);
+  for (const key of ["shows", "movies", "commercials"]) if (Array.isArray(out[key])) out[key] = out[key].map(fixEntry);
+  if (typeof out.music === "string") out.music = fix(out.music);
+  else if (out.music && typeof out.music === "object" && out.music.src) out.music = Object.assign({}, out.music, { src: fix(out.music.src) });
+  if (out.logo && typeof out.logo === "object" && out.logo.image) out.logo = Object.assign({}, out.logo, { image: fix(out.logo.image) });
+  else if (typeof out.logo === "string") out.logo = fix(out.logo);
+  if (out.breaks && out.breaks.bumpers) {
+    const b = Object.assign({}, out.breaks.bumpers);
+    for (const k of ["first", "last"]) if (Array.isArray(b[k])) b[k] = b[k].map(e => (typeof e === "string" ? fix(e) : fixEntry(e)));
+    out.breaks = Object.assign({}, out.breaks, { bumpers: b });
+  }
+  return out;
+}
+
+function showError(file, err) {
+  guide.innerHTML = "";
+  const p = document.createElement("p");
+  p.className = "error";
+  p.textContent = `Couldn't load ${file} (${err.message}). Open this page through a local web server, not by double-clicking the file.`;
+  guide.appendChild(p);
+}
+
+function setChannelName(name) {
+  channelNameEl.textContent = name;
+  document.title = name;
+}
+
+function switchChannel(index) {
+  if (!channels.length) return;
+  channelIndex = (index + channels.length) % channels.length; // wraps around like a TV
+  const ch = channels[channelIndex];
+  try { localStorage.setItem(STORAGE_KEY, String(channelIndex)); } catch {}
+  chSelect.value = String(channelIndex);
+  chNum.textContent = `CH ${channelIndex + 1}`;
+  setChannelName(ch.name || ch.file);
+  const my = ++session;
+  mode = "idle";
+  channel = null;
+  liveSlot = null;
+  liveCache = null;
+  stopVideo();
+  updateLiveButton();
+  nowEl.textContent = "";
+  upNextEl.textContent = "";
+  showMessage("Pick something from the guide to start watching.");
+  guide.innerHTML = "";
+  getJson(ch.file)
+    .then(data => {
+      if (my !== session) return;
+      channel = rebasePaths(S.adaptChannel(data), ch.file);
+      channelFile = ch.file;
+      if (data.name) {
+        setChannelName(data.name);
+        if (!ch.name && chSelect.options[channelIndex]) chSelect.options[channelIndex].textContent = `${channelIndex + 1}. ${data.name}`;
+      }
+      applyLogo();
+      applyChannelMusic();
+      renderGuide();
+      updateLiveButton();
+      // Start live only if you haven't switched it off and the channel allows it.
+      if (hasSchedule() && liveOn && channel.live !== false) goLive();
+      else if (wantsAutoplay()) {
+        // Start the first show by itself, like a TV that's already on.
+        const first = playlist.find(p => !isCommercial(p.entry)) || playlist[0];
+        if (first) playOnDemand(first.entry);
+      }
+    })
+    .catch(err => { if (my === session) showError(ch.file, err); });
+}
+
+// ?autoplay=1 (or "autoplay": true in the channel file) starts playing without a click.
+function wantsAutoplay() {
+  const a = params.get("autoplay");
+  if (a === "1") return true;
+  if (a === "0") return false;
+  return channel && channel.autoplay === true;
+}
+
+function setupRemote() {
+  chSelect.innerHTML = "";
+  channels.forEach((ch, i) => {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    opt.textContent = `${i + 1}. ${ch.name || ch.file}`;
+    chSelect.appendChild(opt);
+  });
+  const single = channels.length < 2;
+  chUp.disabled = chDown.disabled = single;
+  remote.hidden = false;
+  chSelect.addEventListener("change", () => switchChannel(Number(chSelect.value)));
+  chUp.addEventListener("click", () => switchChannel(channelIndex + 1));
+  chDown.addEventListener("click", () => switchChannel(channelIndex - 1));
+  document.addEventListener("keydown", e => {
+    if (e.target.closest && e.target.closest("select, input, textarea")) return;
+    if (e.key === "ArrowUp" || e.key === "PageUp") { e.preventDefault(); switchChannel(channelIndex + 1); }
+    if (e.key === "ArrowDown" || e.key === "PageDown") { e.preventDefault(); switchChannel(channelIndex - 1); }
+    if (e.key === "ArrowRight" || e.key === "MediaTrackNext") { e.preventDefault(); skip(); }
+    if (e.key === "ArrowLeft" || e.key === "MediaTrackPrevious") { e.preventDefault(); back(); }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "m" || e.key === "M") toggleMute();
+    if (e.key === "f" || e.key === "F") document.getElementById("fs-btn").click();
+    if (e.key === "g" || e.key === "G") toggleGuide();
+  });
+}
+
+// Which channels to show: ?config=file.json for just that one, otherwise channels.json.
+// Without channels.json it plays channel.json (the older Pook TV file) or test-channel.json.
+async function loadChannelList() {
+  const only = params.get("config");
+  if (only) return [{ file: only }];
+  try {
+    const list = await getJson(CHANNEL_LIST_FILE);
+    defaultLogo = list.logo || null;
+    const chs = (Array.isArray(list.channels) ? list.channels : []).filter(c => c && c.file);
+    if (chs.length) return chs;
+  } catch {}
+  for (const file of ["channel.json", FALLBACK_CHANNEL_FILE]) {
+    try { await getJson(file); return [{ file }]; } catch {}
+  }
+  return [{ name: "ShlawgTV", file: FALLBACK_CHANNEL_FILE }];
+}
+
+loadChannelList()
+  .then(list => {
+    channels = list;
+    setupRemote();
+    let saved = 0;
+    try { saved = Number(localStorage.getItem(STORAGE_KEY)) || 0; } catch {}
+    switchChannel(saved < channels.length ? saved : 0);
+  });
+</script>
+</body>
+</html>
