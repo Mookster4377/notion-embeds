@@ -241,7 +241,8 @@
       <button id="ch-down" title="Previous channel (↓)" aria-label="Previous channel">CH ▼</button>
       <button id="ch-up" title="Next channel (↑)" aria-label="Next channel">CH ▲</button>
       <select id="ch-select" aria-label="Choose channel"></select>
-      <button id="skip-btn" title="Skip (→)">Skip ⏭</button>
+      <button id="prev-btn" title="Previous: back to the start, or (in the first 5 seconds) the one before (←)">⏮ Previous</button>
+      <button id="skip-btn" title="Next (→)">Next ⏭</button>
       <button id="guide-btn" title="Show or hide the guide (G)">☰ Guide</button>
       <button id="music-btn" title="Background music that repeats">🎵 Music</button>
       <button id="plex-btn" title="Connect your Plex server">▶ Plex</button>
@@ -1460,7 +1461,7 @@ function skip() {
 }
 // Back: to the start of what's playing, or (in its first few seconds) to the one before.
 function back() {
-  if (mode === "live") return;
+  if (mode === "live") return showToast("Live TV can't go back. Turn live off to pick what to watch.");
   let ytStart = false;      // in the first seconds of the first video of a YouTube item
   if (yt && !yt.inAd) {
     let t = 0;
@@ -1481,6 +1482,7 @@ function back() {
   playSegment(elapsed > 5 || p < 0 ? start : p);
 }
 document.getElementById("skip-btn").addEventListener("click", skip);
+document.getElementById("prev-btn").addEventListener("click", back);
 
 // ---------- Guide on/off ----------
 const guideBtn = document.getElementById("guide-btn");
@@ -1525,11 +1527,11 @@ theaterBtn.addEventListener("click", () => setTheater(!document.body.classList.c
 }
 
 // ---------- Pause when nobody's looking ----------
-// Switching tabs, or scrolling the Notion page so the TV is out of view, pauses it (?pause=0 turns this off).
-// Live TV jumps back to what's on now when you return.
+// Off unless you ask for it with ?pause=1: then switching tabs, or scrolling the Notion page so the TV
+// is out of view, pauses it. Live TV jumps back to what's on now when you return.
 let away = false, awayPaused = null;
 function setAway(on) {
-  if (params.get("pause") === "0" || on === away) return;
+  if (params.get("pause") !== "1" || on === away) return;
   away = on;
   updateMusicPlayback();
   if (on) {
