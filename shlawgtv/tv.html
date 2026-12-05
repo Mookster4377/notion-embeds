@@ -184,6 +184,16 @@
   /* ?guide=0 or the Guide button: the screen gets the whole width (handy in a Notion embed) */
   body.no-guide { grid-template-columns: 1fr; }
   body.no-guide aside { display: none; }
+  /* Theater mode (like YouTube's): the screen spans the whole window, everything else goes underneath */
+  body.theater { display: block; height: auto; overflow-y: auto; }
+  body.theater main { padding: 12px 20px 16px; min-height: auto; }
+  body.theater .screen {
+    flex: none; margin: 0 -20px; border-radius: 0;
+    height: min(calc(100vw * 9 / 16), calc(100vh - 64px));
+  }
+  body.theater .screen[data-shape="tall"] { height: calc(100vh - 64px); }
+  body.theater aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; padding-bottom: 24px; }
+  #theater-btn.active { border-color: var(--accent); color: var(--accent); }
   #guide-btn.active { border-color: var(--accent); color: var(--accent); }
   /* background music: a track that repeats under everything */
   #music-btn.active { border-color: var(--accent); color: var(--accent); }
@@ -207,6 +217,17 @@
   .mp-now b { color: var(--text); font-weight: 600; }
   .mp-vol { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
   .mp-err { color: #ff8a80; }
+  .plex-panel input[type=password] {
+    flex: 1 1 220px; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; font: inherit; padding: 5px 8px;
+  }
+  .plex-help { color: var(--muted); font-size: 13px; margin: 0; }
+  .plex-help a { color: var(--accent); }
+  .plex-ok { color: #6ee7a0; }
+  #plex-btn.active { border-color: #e5a00d; color: #e5a00d; }
+  .plex-note { margin: 10px 16px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; color: var(--muted); }
+  .plex-note b { color: var(--text); }
+  .plex-note button { margin-top: 6px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; padding: 3px 10px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -222,6 +243,8 @@
       <button id="skip-btn" title="Skip (→)">Skip ⏭</button>
       <button id="guide-btn" title="Show or hide the guide (G)">☰ Guide</button>
       <button id="music-btn" title="Background music that repeats">🎵 Music</button>
+      <button id="plex-btn" title="Connect your Plex server">▶ Plex</button>
+      <button id="theater-btn" title="Theater mode: a wide screen with the guide underneath (T)">▭ Theater</button>
       <button id="fs-btn" title="Full screen, with the channel logo (F)">⛶ Full screen</button>
     </div>
   </div>
@@ -237,6 +260,21 @@
       <button id="music-toggle" hidden>⏸ Pause</button>
       <button id="music-clear" hidden>✕ Remove</button>
     </div>
+  </div>
+  <div class="music-panel plex-panel" id="plex-panel" hidden>
+    <div class="mp-row">
+      <input id="plex-server" type="text" placeholder="Plex server address, e.g. 192.168.1.20 or http://192.168.1.20:32400" autocomplete="off" aria-label="Plex server address">
+    </div>
+    <div class="mp-row">
+      <input id="plex-token" type="password" placeholder="Plex token" autocomplete="off" aria-label="Plex token">
+      <button id="plex-save">Connect</button>
+      <button id="plex-forget" hidden>Forget</button>
+    </div>
+    <div class="mp-row"><span class="mp-now" id="plex-status">Not connected.</span></div>
+    <p class="plex-help">Saved in this browser only, and sent only to your Plex server.
+      Address: in Plex on your PC, Settings → Remote Access (or Network) shows the PC's local address; the port is usually 32400.
+      Token: in Plex Web, open any movie or episode → ⋯ → Get Info → View XML; the token is the <b>X-Plex-Token=</b> part of that page's address.
+      <a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener">Plex's guide</a></p>
   </div>
   <div class="screen">
     <video id="player" controls playsinline controlslist="nofullscreen"></video>
@@ -444,11 +482,11 @@ function markPlaylistVideo() {
   }
 }
 
-function folderGroup(name, entries, id) {
+function folderGroup(name, entries, id, startOpen = true) {
   const wrap = document.createElement("li");
   const header = document.createElement("button");
   header.className = "folder-header";
-  header.setAttribute("aria-expanded", "true");
+  header.setAttribute("aria-expanded", String(startOpen));
   header.setAttribute("aria-controls", id);
   header.innerHTML = `<span class="arrow">▶</span><span class="name"></span><span class="count"></span>`;
   header.querySelector(".name").textContent = name;
@@ -457,6 +495,7 @@ function folderGroup(name, entries, id) {
   const items = document.createElement("ul");
   items.className = "folder-items";
   items.id = id;
+  items.hidden = !startOpen;
   entries.forEach(e => items.appendChild(entryButton(e)));
 
   header.addEventListener("click", () => {
@@ -525,13 +564,16 @@ function renderGuide() {
     const list = document.createElement("ul");
     const { loose, folders } = groupByFolder(entries);
     loose.forEach(e => list.appendChild(entryButton(e)));
+    // lots of folders (a whole Plex library, say): start them closed so the guide stays short
+    const startOpen = folders.size < 4 && entries.length <= 60;
     for (const [name, items] of folders) {
-      list.appendChild(folderGroup(name, items, `folder-${key}-${folderId++}`));
+      list.appendChild(folderGroup(name, items, `folder-${key}-${folderId++}`, startOpen));
     }
     guide.append(title, list);
   }
   renderSchedule();
   if (!playlist.length && !hasSchedule()) guide.innerHTML = `<p class="empty">No videos on this channel yet.</p>`;
+  renderPlexNotes();
 }
 
 function highlight(entry) {
@@ -553,13 +595,51 @@ function showMessage(text, buttonLabel, onClick) {
 }
 function hideMessage() { screenMsg.hidden = true; }
 
+// ---------- What the video player is playing ----------
+// Plex converts files the browser can't play into an HLS stream (.m3u8). Safari plays those itself;
+// other browsers use hls.js, loaded the first time it's needed.
+let playerSrc = "";       // full address of what's loaded, or ""
+let hls = null;
+let hlsLibPromise = null;
+function hideToken(s) { return String(s || "").replace(/(X-Plex-Token=)[^&]+/gi, "$1…"); }
+function needsHls(src) { return /\.m3u8(\?|$)/i.test(src) && !player.canPlayType("application/vnd.apple.mpegurl"); }
+function loadHlsLib() {
+  if (!hlsLibPromise) {
+    hlsLibPromise = new Promise((resolve, reject) => {
+      if (window.Hls) return resolve();
+      const sc = document.createElement("script");
+      sc.src = "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js";
+      sc.onload = () => resolve();
+      sc.onerror = () => { hlsLibPromise = null; reject(new Error("Couldn't load the stream player")); };
+      document.head.appendChild(sc);
+    });
+  }
+  return hlsLibPromise;
+}
+function setPlayerSrc(src) {
+  playerSrc = src ? new URL(src, location.href).href : "";
+  if (hls) { try { hls.destroy(); } catch {} hls = null; }
+  if (!src) { player.removeAttribute("src"); player.load(); return; }
+  if (!needsHls(src)) { player.src = src; return; }
+  player.removeAttribute("src");
+  const want = playerSrc;
+  loadHlsLib().then(() => {
+    if (playerSrc !== want) return;
+    if (!window.Hls || !Hls.isSupported()) throw new Error("no HLS");
+    hls = new Hls();
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { if (playerSrc === want) tryPlay(); });
+    hls.on(Hls.Events.ERROR, (e, d) => { if (d && d.fatal && playerSrc === want) player.dispatchEvent(new Event("error")); });
+    hls.loadSource(src);
+    hls.attachMedia(player);
+  }).catch(() => { if (playerSrc === want) player.dispatchEvent(new Event("error")); });
+}
+
 function stopVideo() {
   stopYouTube();
   stopTikTok();
   stopStill();
   player.pause();
-  player.removeAttribute("src");
-  player.load();
+  setPlayerSrc("");
   timeline = null;
   segIndex = -1;
   badge.hidden = true;
@@ -609,7 +689,7 @@ function playSegment(index, delta = 0) {
   hideMessage();
   const target = seg.from + delta;
   const abs = new URL(seg.src, location.href).href;
-  if (player.src !== abs) player.src = seg.src;
+  if (playerSrc !== abs) setPlayerSrc(seg.src);
   const seek = () => { if (Math.abs(player.currentTime - target) > 0.5) player.currentTime = target; };
   if (player.readyState >= 1) seek(); else player.addEventListener("loadedmetadata", seek, { once: true });
   tryPlay();
@@ -689,10 +769,10 @@ player.addEventListener("timeupdate", () => {
 player.addEventListener("ended", () => {
   if (yt) { if (yt.inAd) ytPlayAd(); return; }
   const seg = timeline && timeline.segments[segIndex];
-  if (seg && seg.src && new URL(seg.src, location.href).href === player.src) advance();
+  if (seg && seg.src && new URL(seg.src, location.href).href === playerSrc) advance();
 });
 player.addEventListener("error", () => {
-  if (!player.getAttribute("src")) return;
+  if (!playerSrc) return;
   if (yt) { if (yt.inAd) ytPlayAd(); return; } // skip a broken commercial
   const seg = timeline && timeline.segments[segIndex];
   if (seg && !seg.src) return; // YouTube or TikTok is on screen; not this player's problem
@@ -702,7 +782,7 @@ player.addEventListener("error", () => {
     while (timeline.segments[i] && timeline.segments[i].src === seg.src) i++;
     if (timeline.segments[i]) return playSegment(i);
   }
-  showMessage(`Couldn't load ${player.getAttribute("src")}`);
+  showMessage(`Couldn't load ${seg ? entryLabel(seg.entry) : hideToken(playerSrc)}`);
 });
 // (a pause because something else took over the screen doesn't count)
 player.addEventListener("pause", () => { if (!player.ended && player.style.visibility !== "hidden") pausedAt = Date.now(); });
@@ -1125,7 +1205,7 @@ function ytPlayAd() {
   } else {
     setScreen("video");
     hideMessage();
-    player.src = ad.src;
+    setPlayerSrc(ad.src);
     tryPlay();
   }
   nowEl.innerHTML = "<b>Commercial break</b>";
@@ -1407,6 +1487,25 @@ function toggleGuide() { document.body.classList.toggle("no-guide"); updateGuide
 guideBtn.addEventListener("click", toggleGuide);
 updateGuideBtn();
 
+// ---------- Theater mode ----------
+// A wide screen across the whole window, with the guide underneath. Remembered on this device; ?theater=1 or T.
+const THEATER_KEY = "shlawgTv.theater";
+const theaterBtn = document.getElementById("theater-btn");
+function setTheater(on, save = true) {
+  document.body.classList.toggle("theater", on);
+  theaterBtn.classList.toggle("active", on);
+  theaterBtn.setAttribute("aria-pressed", String(on));
+  if (save) { try { localStorage.setItem(THEATER_KEY, on ? "on" : "off"); } catch {} }
+  if (on) window.scrollTo({ top: 0 });
+}
+theaterBtn.addEventListener("click", () => setTheater(!document.body.classList.contains("theater")));
+{
+  const t = params.get("theater");
+  let saved = null;
+  try { saved = localStorage.getItem(THEATER_KEY); } catch {}
+  setTheater(t === "1" || (t !== "0" && saved === "on"), false);
+}
+
 // ---------- Pause when nobody's looking ----------
 // Switching tabs, or scrolling the Notion page so the TV is out of view, pauses it (?pause=0 turns this off).
 // Live TV jumps back to what's on now when you return.
@@ -1685,6 +1784,254 @@ musicAudio.addEventListener("error", () => {
 })();
 renderMusic();
 
+// ---------- Plex ----------
+// Channel files can pull shows, movies and playlists from your Plex server:
+//   { "plex": { "show": "The Office" } }                every episode, in order (add "season": 2 for one season)
+//   { "plex": { "movie": "Shrek" } }                    one movie
+//   { "plex": { "playlist": "Cartoons" } }              everything in a Plex playlist (great for commercials)
+//   { "plex": { "library": "Movies" } }                 a whole library (a TV library gives every episode)
+// Add "shuffle": true to shuffle, and "folder" to choose the guide folder (shows go in a folder named after the show).
+// The server address and token are set with ▶ Plex and kept in this browser only.
+const PLEX_KEY = "shlawgTv.plex";
+const PLEX_ID_KEY = "shlawgTv.plexClientId";
+const plexPanel = document.getElementById("plex-panel");
+const plexBtn = document.getElementById("plex-btn");
+const plexServerIn = document.getElementById("plex-server");
+const plexTokenIn = document.getElementById("plex-token");
+const plexStatus = document.getElementById("plex-status");
+const plexForget = document.getElementById("plex-forget");
+let plexViaProxy = false;   // the browser can't reach Plex directly; ask serve.py to pass requests along
+
+function plexConf() {
+  try {
+    const c = JSON.parse(localStorage.getItem(PLEX_KEY) || "null");
+    return c && c.server && c.token ? c : null;
+  } catch { return null; }
+}
+function plexClientId() {
+  let id = null;
+  try { id = localStorage.getItem(PLEX_ID_KEY); } catch {}
+  if (!id) {
+    id = "shlawgtv-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    try { localStorage.setItem(PLEX_ID_KEY, id); } catch {}
+  }
+  return id;
+}
+// "192.168.1.20" -> "http://192.168.1.20:32400"
+function plexServerUrl(input) {
+  let v = String(input || "").trim().replace(/\/+$/, "");
+  if (!v) return "";
+  if (!/^https?:\/\//i.test(v)) v = "http://" + v;
+  let u;
+  try { u = new URL(v); } catch { return ""; }
+  if (!u.port && u.protocol === "http:" && !/\.plex\.direct$/i.test(u.hostname)) u.port = "32400";
+  return u.origin + u.pathname.replace(/\/+$/, "");
+}
+function plexAuthQuery(conf) {
+  return `X-Plex-Token=${encodeURIComponent(conf.token)}&X-Plex-Client-Identifier=${encodeURIComponent(plexClientId())}&X-Plex-Product=ShlawgTV`;
+}
+
+// GET from the Plex server, as JSON. The token goes in the address (no special headers),
+// so the browser can ask Plex directly; if it can't, serve.py passes the request along.
+async function plexGet(conf, path) {
+  const url = conf.server + path + (path.includes("?") ? "&" : "?") + plexAuthQuery(conf);
+  const opts = { headers: { Accept: "application/json" }, cache: "no-store" };
+  const unreachable = `Couldn't reach Plex at ${conf.server}. Check the address, and that the PC is on and Plex is running.`;
+  let r = null;
+  if (!plexViaProxy) {
+    try { r = await fetch(url, opts); } catch { plexViaProxy = true; }
+  }
+  if (plexViaProxy) {
+    try { r = await fetch("plex-api?url=" + encodeURIComponent(url), opts); } catch { throw new Error(unreachable); }
+    if (r.headers.get("X-ShlawgTV-Proxy") !== "1") {
+      plexViaProxy = false;
+      throw new Error(unreachable + " (If the address is right, start ShlawgTV with python3 serve.py so it can pass Plex requests along.)");
+    }
+    if (r.status === 502) throw new Error(unreachable);
+    if (r.status === 403) throw new Error("serve.py only talks to Plex servers on your home network.");
+  }
+  if (r.status === 401) throw new Error("Plex said no: the token is wrong or expired.");
+  if (!r.ok) throw new Error(`Plex answered with error ${r.status}.`);
+  const j = await r.json().catch(() => { throw new Error("That address answered, but it doesn't look like a Plex server."); });
+  return j.MediaContainer || {};
+}
+
+// Where the browser gets the video. mp4 files with H.264 video play as they are; anything else
+// (mkv, HEVC, DTS sound…) is converted by Plex as it plays.
+function plexMediaSrc(conf, item) {
+  const media = (item.Media || [])[0];
+  const part = media && (media.Part || [])[0];
+  if (!part || !part.key) return null;
+  const container = String(part.container || media.container || "").toLowerCase();
+  const direct = /^(mp4|m4v|mov)$/.test(container) &&
+    /^h264$/i.test(media.videoCodec || "") && /^(aac|mp3)$/i.test(media.audioCodec || "aac");
+  if (direct) return `${conf.server}${part.key}?${plexAuthQuery(conf)}`;
+  const q = new URLSearchParams({
+    path: `/library/metadata/${item.ratingKey}`, protocol: "hls", mediaIndex: "0", partIndex: "0",
+    directPlay: "0", directStream: "1", directStreamAudio: "1", fastSeek: "1", copyts: "1",
+    videoQuality: "100", maxVideoBitrate: "20000", videoResolution: "1920x1080",
+    session: plexClientId() + "-" + item.ratingKey, "X-Plex-Platform": "Chrome",
+  });
+  return `${conf.server}/video/:/transcode/universal/start.m3u8?${q}&${plexAuthQuery(conf)}`;
+}
+
+function plexEntry(conf, item, folder) {
+  const src = plexMediaSrc(conf, item);
+  if (!src) return null;
+  let title = item.title || "Untitled";
+  if (item.type === "episode") {
+    const se = item.parentIndex != null && item.index != null
+      ? ` S${String(item.parentIndex).padStart(2, "0")}E${String(item.index).padStart(2, "0")}` : "";
+    title = `${item.grandparentTitle || ""}${se} · ${item.title || "Episode"}`.replace(/^ · /, "");
+  } else if (item.type === "movie" && item.year) title = `${item.title} (${item.year})`;
+  const e = { title, src, plexKey: item.ratingKey };
+  const f = folder !== undefined ? folder : item.type === "episode" ? item.grandparentTitle : "";
+  if (f) e.folder = f;
+  // Plex already knows how long it is (in ms): no need to measure it.
+  const secs = Number(item.duration || (item.Media && item.Media[0] && item.Media[0].duration)) / 1000;
+  if (secs > 0) durationCache.set(src, Promise.resolve(secs));
+  return e;
+}
+
+const norm = v => String(v || "").trim().toLowerCase();
+async function plexSections(conf) {
+  const mc = await plexGet(conf, "/library/sections");
+  return (mc.Directory || []).filter(d => d.type === "movie" || d.type === "show");
+}
+function pickByTitle(list, title, what) {
+  const exact = list.find(x => norm(x.title) === norm(title));
+  const found = exact || list.find(x => norm(x.title).includes(norm(title)));
+  if (!found) {
+    const names = list.slice(0, 12).map(x => x.title).join(", ");
+    throw new Error(`No ${what} called "${title}" in Plex.` + (names ? ` Some that exist: ${names}${list.length > 12 ? "…" : ""}` : ""));
+  }
+  return found;
+}
+
+// One { "plex": … } entry -> the normal entries it stands for.
+async function expandPlexEntry(conf, entry, sectionsP) {
+  const q = entry.plex || {};
+  const folder = entry.folder;
+  let items = [];
+  if (q.show) {
+    const sections = (await sectionsP).filter(d => d.type === "show" && (!q.library || norm(d.title) === norm(q.library)));
+    let shows = [];
+    for (const d of sections) shows = shows.concat((await plexGet(conf, `/library/sections/${d.key}/all?type=2`)).Metadata || []);
+    const show = pickByTitle(shows, q.show, "show");
+    items = (await plexGet(conf, `/library/metadata/${show.ratingKey}/allLeaves`)).Metadata || [];
+    if (q.season != null) items = items.filter(i => Number(i.parentIndex) === Number(q.season));
+  } else if (q.movie) {
+    const sections = (await sectionsP).filter(d => d.type === "movie" && (!q.library || norm(d.title) === norm(q.library)));
+    let movies = [];
+    for (const d of sections) movies = movies.concat((await plexGet(conf, `/library/sections/${d.key}/all?type=1`)).Metadata || []);
+    items = [pickByTitle(movies, q.movie, "movie")];
+  } else if (q.playlist) {
+    const lists = ((await plexGet(conf, "/playlists")).Metadata || []).filter(p => !p.playlistType || p.playlistType === "video");
+    const pl = pickByTitle(lists, q.playlist, "video playlist");
+    items = (await plexGet(conf, `/playlists/${pl.ratingKey}/items`)).Metadata || [];
+  } else if (q.library) {
+    const sec = pickByTitle(await sectionsP, q.library, "library");
+    items = (await plexGet(conf, `/library/sections/${sec.key}/all?type=${sec.type === "show" ? 4 : 1}`)).Metadata || [];
+  } else {
+    throw new Error(`A "plex" entry needs "show", "movie", "playlist" or "library".`);
+  }
+  items = items.filter(i => i.type === "episode" || i.type === "movie" || i.type === "clip");
+  let out = items.map(i => plexEntry(conf, i, folder)).filter(Boolean);
+  if (q.shuffle) out = S.shuffle(out, Math.random);
+  if (!out.length) throw new Error(`Nothing playable found for ${plexLabel(entry)}.`);
+  return out;
+}
+function plexLabel(entry) {
+  const q = entry.plex || {};
+  return q.show ? `show "${q.show}"` : q.movie ? `movie "${q.movie}"` : q.playlist ? `playlist "${q.playlist}"`
+    : q.library ? `library "${q.library}"` : "a Plex entry";
+}
+function channelUsesPlex(ch) {
+  return ["shows", "movies", "commercials"].some(k => Array.isArray(ch[k]) && ch[k].some(e => e && e.plex));
+}
+
+// Replace every { "plex": … } entry in a channel with what it stands for.
+async function expandPlex(ch) {
+  const out = Object.assign({}, ch);
+  const notes = [];
+  const conf = plexConf();
+  if (!conf) {
+    notes.push({ text: "This channel has shows from Plex. Connect your Plex server to watch them.", connect: true });
+    for (const k of ["shows", "movies", "commercials"]) if (Array.isArray(out[k])) out[k] = out[k].filter(e => !(e && e.plex));
+    out.plexNotes = notes;
+    return out;
+  }
+  const sectionsP = plexSections(conf);
+  sectionsP.catch(() => {});
+  for (const k of ["shows", "movies", "commercials"]) {
+    if (!Array.isArray(out[k])) continue;
+    const list = [];
+    for (const e of out[k]) {
+      if (!(e && e.plex)) { list.push(e); continue; }
+      try { list.push(...await expandPlexEntry(conf, e, sectionsP)); }
+      catch (err) { notes.push({ text: `Plex ${plexLabel(e)}: ${err.message}`, connect: /reach|token|Plex server/.test(err.message) }); }
+    }
+    out[k] = list;
+  }
+  out.plexNotes = notes;
+  return out;
+}
+
+function renderPlexNotes() {
+  for (const n of (channel && channel.plexNotes) || []) {
+    const div = document.createElement("div");
+    div.className = "plex-note";
+    const b = document.createElement("b");
+    b.textContent = "Plex: ";
+    div.append(b, n.text.replace(/^Plex /, ""));
+    if (n.connect) {
+      const btn = document.createElement("button");
+      btn.textContent = "▶ Plex settings";
+      btn.addEventListener("click", () => { plexPanel.hidden = false; plexServerIn.focus(); });
+      div.append(document.createElement("br"), btn);
+    }
+    guide.prepend(div);
+  }
+}
+
+function renderPlexPanel(statusText, cls) {
+  const conf = plexConf();
+  plexBtn.classList.toggle("active", !!conf);
+  plexForget.hidden = !conf;
+  if (conf && !plexServerIn.value) plexServerIn.value = conf.server;
+  plexStatus.className = "mp-now" + (cls ? " " + cls : "");
+  plexStatus.textContent = statusText || (conf ? `Connected to ${conf.server}.` : "Not connected.");
+}
+plexBtn.addEventListener("click", () => { plexPanel.hidden = !plexPanel.hidden; if (!plexPanel.hidden) renderPlexPanel(); });
+document.getElementById("plex-save").addEventListener("click", async () => {
+  const server = plexServerUrl(plexServerIn.value);
+  const token = plexTokenIn.value.trim() || (plexConf() || {}).token || "";
+  if (!server) return renderPlexPanel("Type your Plex server's address first.", "mp-err");
+  if (!token) return renderPlexPanel("Paste your Plex token too.", "mp-err");
+  renderPlexPanel("Connecting…");
+  const conf = { server, token };
+  try {
+    const sections = await plexSections(conf);
+    try { localStorage.setItem(PLEX_KEY, JSON.stringify(conf)); } catch {}
+    plexTokenIn.value = "";
+    plexServerIn.value = server;
+    const names = sections.map(d => d.title).join(", ") || "none yet";
+    renderPlexPanel(`✓ Connected to ${server}. Libraries: ${names}.`, "plex-ok");
+    setTimeout(() => { if (plexConf()) plexPanel.hidden = true; }, 4000);
+    if (channel && channel.plexNotes) switchChannel(channelIndex); // reload this channel with Plex
+  } catch (err) {
+    renderPlexPanel(err.message, "mp-err");
+  }
+});
+plexTokenIn.addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("plex-save").click(); });
+plexForget.addEventListener("click", () => {
+  try { localStorage.removeItem(PLEX_KEY); } catch {}
+  plexServerIn.value = "";
+  plexTokenIn.value = "";
+  renderPlexPanel("Forgotten. This browser no longer has your Plex token.");
+});
+renderPlexPanel();
+
 // ---------- Channel logo ----------
 // A logo in the bottom-right corner during shows (not commercials).
 // Set it in channels.json for every channel, or in a channel file for just that one.
@@ -1714,7 +2061,7 @@ function programOnScreen() {
   if (yt) return !yt.inAd;
   if (still) { const s = timeline && timeline.segments[segIndex]; return !!(s && s.kind === "program"); }
   const seg = timeline && timeline.segments[segIndex];
-  return !!(seg && seg.kind === "program" && player.getAttribute("src") && screenMsg.hidden);
+  return !!(seg && seg.kind === "program" && playerSrc && screenMsg.hidden);
 }
 
 // "every": 60, "showFor": 20 -> visible for 20 seconds out of every 60. Leave them out to keep it on.
@@ -1880,7 +2227,7 @@ async function playOnDemand(entry, opts = {}) {
       S.isYouTube(entry) ? `That isn't a YouTube link ShlawgTV recognises: ${entry.youtube}`
       : ttInfo && ttInfo.short ? "Short TikTok links (vm.tiktok.com) don't work here. Open the link in a browser and copy the full tiktok.com/@name/video/… address instead."
       : S.isTikTok(entry) ? `That isn't a TikTok video link ShlawgTV recognises: ${entry.tiktok}`
-      : `Couldn't load ${entry.src}`);
+      : `Couldn't load ${hideToken(entry.src)}`);
     return;
   }
   if (opts.ytStart != null && tl.segments[0].kind === "youtube") tl.segments[0].startIndex = opts.ytStart;
@@ -2058,9 +2405,15 @@ function switchChannel(index) {
   showMessage("Pick something from the guide to start watching.");
   guide.innerHTML = "";
   getJson(ch.file)
-    .then(data => {
+    .then(async data => {
       if (my !== session) return;
-      channel = rebasePaths(S.adaptChannel(data), ch.file);
+      let loaded = rebasePaths(S.adaptChannel(data), ch.file);
+      if (channelUsesPlex(loaded)) {
+        guide.innerHTML = `<p class="empty">Loading from Plex…</p>`;
+        loaded = await expandPlex(loaded);
+        if (my !== session) return;
+      }
+      channel = loaded;
       channelFile = ch.file;
       if (data.name) {
         setChannelName(data.name);
@@ -2113,6 +2466,7 @@ function setupRemote() {
     if (e.key === "m" || e.key === "M") toggleMute();
     if (e.key === "f" || e.key === "F") document.getElementById("fs-btn").click();
     if (e.key === "g" || e.key === "G") toggleGuide();
+    if (e.key === "t" || e.key === "T") theaterBtn.click();
   });
 }
 
@@ -2124,6 +2478,8 @@ async function loadChannelList() {
   try {
     const list = await getJson(CHANNEL_LIST_FILE);
     defaultLogo = list.logo || null;
+    // "plex": false in channels.json hides the Plex button (the public Notion site uses this)
+    if (list.plex === false) { plexBtn.hidden = true; plexPanel.hidden = true; }
     const chs = (Array.isArray(list.channels) ? list.channels : []).filter(c => c && c.file);
     if (chs.length) return chs;
   } catch {}

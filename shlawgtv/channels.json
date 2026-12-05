@@ -1,7 +1,20 @@
 {
-  "logo": { "image": "logos/shlawgtv.svg", "every": 60, "showFor": 20, "size": 140, "opacity": 0.85 },
+  "plex": false,
+  "logo": {
+    "image": "logos/shlawgtv.svg",
+    "every": 60,
+    "showFor": 20,
+    "size": 140,
+    "opacity": 0.85
+  },
   "channels": [
-    { "name": "ShlawgTV", "file": "shlawgtv.json" },
-    { "name": "Pook TV", "file": "../channel.json" }
+    {
+      "name": "ShlawgTV",
+      "file": "shlawgtv.json"
+    },
+    {
+      "name": "Pook TV",
+      "file": "../channel.json"
+    }
   ]
 }
