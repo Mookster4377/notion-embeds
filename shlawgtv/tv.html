@@ -189,9 +189,10 @@
   body.theater main { padding: 12px 20px 16px; min-height: auto; }
   body.theater .screen {
     flex: none; margin: 0 -20px; border-radius: 0;
-    height: min(calc(100vw * 9 / 16), calc(100vh - 64px));
+    height: min(calc(100vw * 9 / 16), calc(100vh - 150px));
   }
-  body.theater .screen[data-shape="tall"] { height: calc(100vh - 64px); }
+  /* leaves a strip at the bottom so you can see there's more (the guide) underneath */
+  body.theater .screen[data-shape="tall"] { height: calc(100vh - 150px); }
   body.theater aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; padding-bottom: 24px; }
   #theater-btn.active { border-color: var(--accent); color: var(--accent); }
   #guide-btn.active { border-color: var(--accent); color: var(--accent); }
@@ -582,6 +583,7 @@ function highlight(entry) {
 
 // ---------- Screen messages ----------
 function showMessage(text, buttonLabel, onClick) {
+  if (document.body.classList.contains("theater")) text = text.replace("from the guide", "from the guide below (☰ Guide)");
   screenText.textContent = text;
   const oldBtn = screenMsg.querySelector("button");
   if (oldBtn) oldBtn.remove();
@@ -1483,7 +1485,20 @@ document.getElementById("skip-btn").addEventListener("click", skip);
 // ---------- Guide on/off ----------
 const guideBtn = document.getElementById("guide-btn");
 function updateGuideBtn() { guideBtn.classList.toggle("active", !document.body.classList.contains("no-guide")); }
-function toggleGuide() { document.body.classList.toggle("no-guide"); updateGuideBtn(); }
+function toggleGuide() {
+  // In theater mode the guide is under the screen: Guide takes you down to it instead of hiding it.
+  if (document.body.classList.contains("theater")) {
+    document.body.classList.remove("no-guide");
+    updateGuideBtn();
+    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+    const top = Math.min(maxScroll, guide.getBoundingClientRect().top + window.scrollY - 8);
+    const atGuide = window.scrollY > 0 && window.scrollY >= top - 40;
+    window.scrollTo({ top: atGuide ? 0 : top, behavior: "smooth" }); // press again to go back up
+    return;
+  }
+  document.body.classList.toggle("no-guide");
+  updateGuideBtn();
+}
 guideBtn.addEventListener("click", toggleGuide);
 updateGuideBtn();
 
@@ -1497,6 +1512,9 @@ function setTheater(on, save = true) {
   theaterBtn.setAttribute("aria-pressed", String(on));
   if (save) { try { localStorage.setItem(THEATER_KEY, on ? "on" : "off"); } catch {} }
   if (on) window.scrollTo({ top: 0 });
+  const below = "from the guide below (☰ Guide)";
+  screenText.textContent = on ? screenText.textContent.replace(/from the guide(?! below)/, below)
+    : screenText.textContent.replace(below, "from the guide");
 }
 theaterBtn.addEventListener("click", () => setTheater(!document.body.classList.contains("theater")));
 {
@@ -2204,6 +2222,8 @@ screenEl.addEventListener("dblclick", e => {
 // ---------- Watching on demand ----------
 async function playOnDemand(entry, opts = {}) {
   const my = ++session;
+  // theater mode: you picked it from the guide below, so go back up to the screen
+  if (document.body.classList.contains("theater") && window.scrollY > 0) window.scrollTo({ top: 0, behavior: "smooth" });
   mode = "ondemand";
   liveSlot = null;
   updateLiveButton();
