@@ -1088,7 +1088,8 @@ function updateYtNowPlaying() {
 
 function ytStateChange(state) {
   if (!yt || yt.my !== session || yt.inAd) return;
-  if (state === YT.PlayerState.PLAYING) { ytStarted(); updateYtNowPlaying(); }
+  if (state === YT.PlayerState.PLAYING) { yt.awayPaused = false; ytStarted(); updateYtNowPlaying(); }
+  if (state === YT.PlayerState.PAUSED) ytPausedByBrowser();
   if (state === YT.PlayerState.ENDED) ytNext(false);
 }
 
@@ -2052,6 +2053,49 @@ plexForget.addEventListener("click", () => {
 });
 renderPlexPanel();
 
+// ---------- Keep playing when out of view ----------
+// Some browsers (Safari, for one) pause a video by themselves when it's scrolled out of view or the window
+// is covered, especially while it's muted. Unless you asked for that (?pause=1), carry on: try again straight
+// away, and again as soon as it's back in view. Pauses you make yourself (a click or key on the TV) are left alone.
+let onScreen = true, lastUserTouch = 0, videoAwayPaused = false;
+document.addEventListener("pointerdown", e => { if (e.target.closest && e.target.closest(".screen")) lastUserTouch = Date.now(); }, true);
+document.addEventListener("keydown", () => { lastUserTouch = Date.now(); }, true);
+window.addEventListener("blur", () => setTimeout(() => {
+  const a = document.activeElement;
+  if (a && a.tagName === "IFRAME" && (ytWrap.contains(a) || ttWrap.contains(a))) lastUserTouch = Date.now(); // a click inside YouTube/TikTok
+}, 0));
+function keepPlaying() { return params.get("pause") !== "1" && mode !== "idle" && Date.now() - lastUserTouch > 1500; }
+function outOfView() { return !onScreen || document.hidden; }
+
+player.addEventListener("pause", () => {
+  if (!keepPlaying() || !outOfView() || player.ended || player.style.visibility === "hidden" || !playerSrc) return;
+  videoAwayPaused = true;
+  setTimeout(() => { if (player.paused && videoAwayPaused) player.play().then(() => { videoAwayPaused = false; }).catch(() => {}); }, 300);
+});
+function ytPausedByBrowser() {
+  if (!yt || yt.inAd || !keepPlaying() || !outOfView()) return;
+  yt.awayPaused = true;
+  setTimeout(() => { try { if (yt && yt.awayPaused && ytPlayer.getPlayerState() === YT.PlayerState.PAUSED) ytPlayer.playVideo(); } catch {} }, 300);
+}
+function resumeAfterAway() {
+  if (outOfView()) return;
+  if (videoAwayPaused) {
+    videoAwayPaused = false;
+    if (player.paused && !player.ended && player.style.visibility !== "hidden" && playerSrc) tryPlay();
+  }
+  if (yt && yt.awayPaused) {
+    yt.awayPaused = false;
+    try { if (!yt.inAd && ytPlayer.getPlayerState() === YT.PlayerState.PAUSED) ytPlayer.playVideo(); } catch {}
+  }
+}
+document.addEventListener("visibilitychange", resumeAfterAway);
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver(list => {
+    onScreen = list[list.length - 1].isIntersecting;
+    resumeAfterAway();
+  }).observe(document.querySelector(".screen"));
+}
+
 // ---------- Channel logo ----------
 // A logo in the bottom-right corner during shows (not commercials).
 // Set it in channels.json for every channel, or in a channel file for just that one.
@@ -2496,7 +2540,11 @@ function setupRemote() {
 // Without channels.json it plays channel.json (the older Pook TV file) or test-channel.json.
 async function loadChannelList() {
   const only = params.get("config");
-  if (only) return [{ file: only }];
+  if (only) {
+    // just that channel, but still respect "plex": false from channels.json (the public site)
+    try { const list = await getJson(CHANNEL_LIST_FILE); if (list.plex === false) { plexBtn.hidden = true; plexPanel.hidden = true; } } catch {}
+    return [{ file: only }];
+  }
   try {
     const list = await getJson(CHANNEL_LIST_FILE);
     defaultLogo = list.logo || null;
