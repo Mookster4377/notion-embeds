@@ -1088,8 +1088,8 @@ function updateYtNowPlaying() {
 
 function ytStateChange(state) {
   if (!yt || yt.my !== session || yt.inAd) return;
-  if (state === YT.PlayerState.PLAYING) { yt.awayPaused = false; ytStarted(); updateYtNowPlaying(); }
-  if (state === YT.PlayerState.PAUSED) ytPausedByBrowser();
+  ytNoteState(state);
+  if (state === YT.PlayerState.PLAYING) { ytStarted(); updateYtNowPlaying(); }
   if (state === YT.PlayerState.ENDED) ytNext(false);
 }
 
@@ -2053,46 +2053,75 @@ plexForget.addEventListener("click", () => {
 });
 renderPlexPanel();
 
-// ---------- Keep playing when out of view ----------
-// Some browsers (Safari, for one) pause a video by themselves when it's scrolled out of view or the window
-// is covered, especially while it's muted. Unless you asked for that (?pause=1), carry on: try again straight
-// away, and again as soon as it's back in view. Pauses you make yourself (a click or key on the TV) are left alone.
-let onScreen = true, lastUserTouch = 0, videoAwayPaused = false;
+// ---------- Keep playing ----------
+// Browsers (Brave, Chrome, Safari…) may pause a video by themselves, e.g. a muted one that's scrolled out of
+// view in a Notion page. Unless you asked for that (?pause=1), ShlawgTV starts it again: right away, then
+// every second until it plays, and as soon as it's back in view. A pause you make yourself (a click or a
+// key on the TV, or YouTube's own pause button) is left alone.
+let onScreen = true, lastUserTouch = 0, videoUserPaused = false;
 document.addEventListener("pointerdown", e => { if (e.target.closest && e.target.closest(".screen")) lastUserTouch = Date.now(); }, true);
 document.addEventListener("keydown", () => { lastUserTouch = Date.now(); }, true);
 window.addEventListener("blur", () => setTimeout(() => {
   const a = document.activeElement;
   if (a && a.tagName === "IFRAME" && (ytWrap.contains(a) || ttWrap.contains(a))) lastUserTouch = Date.now(); // a click inside YouTube/TikTok
 }, 0));
-function keepPlaying() { return params.get("pause") !== "1" && mode !== "idle" && Date.now() - lastUserTouch > 1500; }
-function outOfView() { return !onScreen || document.hidden; }
+function touchedJustNow() { return Date.now() - lastUserTouch < 1500; }
+function keepPlaying() { return params.get("pause") !== "1" && mode !== "idle"; }
+
+// ?debug=1: a small log on the screen of what paused, and when.
+const debugOn = params.get("debug") === "1";
+let debugEl = null;
+function dbg(msg) {
+  if (!debugOn) return;
+  if (!debugEl) {
+    debugEl = document.createElement("pre");
+    debugEl.style.cssText = "position:absolute;left:8px;top:40px;z-index:5;margin:0;max-width:70%;padding:6px 8px;" +
+      "background:rgba(0,0,0,.75);color:#9fe;font:11px/1.35 ui-monospace,monospace;pointer-events:none;white-space:pre-wrap;";
+    document.querySelector(".screen").appendChild(debugEl);
+  }
+  const t = new Date().toLocaleTimeString([], { hour12: false });
+  const lines = (debugEl.textContent ? debugEl.textContent.split("\n") : []).concat(
+    `${t} ${msg} [view=${onScreen ? "on" : "off"}${document.hidden ? ",hidden" : ""}${isMuted() ? ",muted" : ""}]`);
+  debugEl.textContent = lines.slice(-10).join("\n");
+}
 
 player.addEventListener("pause", () => {
-  if (!keepPlaying() || !outOfView() || player.ended || player.style.visibility === "hidden" || !playerSrc) return;
-  videoAwayPaused = true;
-  setTimeout(() => { if (player.paused && videoAwayPaused) player.play().then(() => { videoAwayPaused = false; }).catch(() => {}); }, 300);
+  if (player.ended || !playerSrc || player.style.visibility === "hidden") return;
+  videoUserPaused = touchedJustNow();
+  dbg(`video paused by ${videoUserPaused ? "you" : "the browser"}`);
 });
-function ytPausedByBrowser() {
-  if (!yt || yt.inAd || !keepPlaying() || !outOfView()) return;
-  yt.awayPaused = true;
-  setTimeout(() => { try { if (yt && yt.awayPaused && ytPlayer.getPlayerState() === YT.PlayerState.PAUSED) ytPlayer.playVideo(); } catch {} }, 300);
+player.addEventListener("playing", () => { videoUserPaused = false; });
+// called from YouTube's state changes
+function ytNoteState(state) {
+  if (!yt) return;
+  if (state === YT.PlayerState.PAUSED) {
+    // you clicked YouTube's own player: focus is on it, and the TV is in view (nobody clicks what they can't see)
+    const a = document.activeElement;
+    const inYouTube = !!(a && a.tagName === "IFRAME" && ytWrap.contains(a)) && onScreen && !document.hidden;
+    yt.userPaused = touchedJustNow() || inYouTube;
+    dbg(`YouTube paused by ${yt.userPaused ? "you" : "the browser"}`);
+  } else if (state === YT.PlayerState.PLAYING) yt.userPaused = false;
 }
-function resumeAfterAway() {
-  if (outOfView()) return;
-  if (videoAwayPaused) {
-    videoAwayPaused = false;
-    if (player.paused && !player.ended && player.style.visibility !== "hidden" && playerSrc) tryPlay();
+
+function restartIfStopped(why) {
+  if (!keepPlaying()) return;
+  if (yt && !yt.inAd && !ytWrap.hidden && ytPlayer && !yt.userPaused) {
+    try {
+      if (ytPlayer.getPlayerState() === YT.PlayerState.PAUSED) { dbg(`restart YouTube (${why})`); ytPlayer.playVideo(); }
+    } catch {}
   }
-  if (yt && yt.awayPaused) {
-    yt.awayPaused = false;
-    try { if (!yt.inAd && ytPlayer.getPlayerState() === YT.PlayerState.PAUSED) ytPlayer.playVideo(); } catch {}
+  if (!videoUserPaused && playerSrc && player.paused && !player.ended && player.style.visibility !== "hidden" && screenMsg.hidden) {
+    dbg(`restart video (${why})`);
+    player.play().catch(() => {});
   }
 }
-document.addEventListener("visibilitychange", resumeAfterAway);
+setInterval(() => restartIfStopped("check"), 1000);
+document.addEventListener("visibilitychange", () => { dbg(document.hidden ? "page hidden" : "page shown"); if (!document.hidden) restartIfStopped("page shown"); });
 if ("IntersectionObserver" in window) {
   new IntersectionObserver(list => {
-    onScreen = list[list.length - 1].isIntersecting;
-    resumeAfterAway();
+    const now = list[list.length - 1].isIntersecting;
+    if (now !== onScreen) { onScreen = now; dbg(now ? "back in view" : "out of view"); }
+    if (now) restartIfStopped("back in view");
   }).observe(document.querySelector(".screen"));
 }
 
