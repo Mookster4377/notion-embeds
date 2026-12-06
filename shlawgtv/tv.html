@@ -262,6 +262,12 @@
       <button id="music-toggle" hidden>⏸ Pause</button>
       <button id="music-clear" hidden>✕ Remove</button>
     </div>
+    <div class="mp-row"><span class="mp-now" id="music-share">Saved on this device only.</span></div>
+    <div class="mp-row" id="music-key-row" hidden>
+      <input id="music-key" type="password" placeholder="GitHub key (github_pat_…)" autocomplete="off" aria-label="GitHub key">
+      <button id="music-key-save">Save key</button>
+      <a id="music-key-help" class="plex-help" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make a key</a>
+    </div>
   </div>
   <div class="music-panel plex-panel" id="plex-panel" hidden>
     <div class="mp-row">
@@ -1652,10 +1658,10 @@ function stopMusic() {
 }
 
 // Start a track. `src` is a link or a path; `file` is a File/Blob from this device.
-async function setMusic({ src, file, name, fromChannel = false }) {
+async function setMusic({ src, file, name, fromChannel = false, shared = false, sharedSrc = "" }) {
   stopMusic();
   musicPausedByYou = false;
-  const m = { src: src || "", yt: null, label: name || "", fromChannel, error: "", started: false };
+  const m = { src: src || "", yt: null, label: name || "", fromChannel, shared, sharedSrc: sharedSrc || src || "", error: "", started: false };
   if (file) {
     musicObjectUrl = URL.createObjectURL(file);
     m.src = musicObjectUrl;
@@ -1722,6 +1728,7 @@ function renderMusic() {
   musicToggle.textContent = musicPausedByYou ? "▶ Play" : "⏸ Pause";
   musicClear.title = music.fromChannel ? "This music comes from the channel file" : "Stop and forget this music";
   musicClear.hidden = music.fromChannel;
+  musicClear.title = music.shared ? "Stop this music on every screen" : musicClear.title;
   musicNow.classList.toggle("mp-err", !!music.error);
   if (music.error) { musicNow.textContent = music.error; return; }
   musicNow.innerHTML = "";
@@ -1729,32 +1736,36 @@ function renderMusic() {
   b.textContent = music.label;
   const state = musicPausedByYou ? "Paused: " : "🔁 Repeating: ";
   musicNow.append(state, b, music.fromChannel ? " (from this channel)" : "");
+  renderShareStatus();
 }
 
 // The channel's own music, unless you picked something on this device.
 function applyChannelMusic() {
-  if (musicSaved()) return;
-  const v = channel && channel.music;
+  // 1. music saved for every screen (🎵 Music, kept in channels.json) 2. this device's own pick 3. the channel's
+  const shared = sharedMusic;
+  if (!shared && musicSaved()) { if (!music || music.shared) startDeviceMusic(); return; }
+  const v = shared || (channel && channel.music);
   const src = typeof v === "string" ? v : v && v.src;
-  if (!src) { if (music && music.fromChannel) { stopMusic(); renderMusic(); } return; }
-  if (music && music.fromChannel && music.src === src) return; // same track: keep it going across channels
+  if (!src) { if (music && (music.fromChannel || music.shared)) { stopMusic(); renderMusic(); } return; }
+  if (music && (music.fromChannel || music.shared) && music.sharedSrc === src) return; // same track: keep it going
   if (v && typeof v === "object" && Number(v.volume) >= 0 && v.volume !== "" && localStorage.getItem(MUSIC_VOL_KEY) === null) {
     musicVolume = Math.min(100, Number(v.volume));
     musicVol.value = String(musicVolume);
   }
-  setMusic({ src, name: v && v.title, fromChannel: true });
+  setMusic({ src, name: v && v.title, fromChannel: !shared, shared: !!shared });
 }
 
 musicBtn.addEventListener("click", () => {
   musicPanel.hidden = !musicPanel.hidden;
   if (!musicPanel.hidden && !music) musicUrl.focus();
 });
-function useMusicLink() {
+async function useMusicLink() {
   const src = musicUrl.value.trim();
   if (!src) return musicUrl.focus();
+  musicUrl.value = "";
+  if (await shareMusic({ src })) return setMusic({ src, shared: true });
   saveMusicChoice({ kind: "link", src });
   musicDbDo("readwrite", st => st.delete("music")).catch(() => {});
-  musicUrl.value = "";
   setMusic({ src });
 }
 document.getElementById("music-use").addEventListener("click", useMusicLink);
@@ -1763,9 +1774,11 @@ document.getElementById("music-file").addEventListener("change", async e => {
   const file = e.target.files && e.target.files[0];
   e.target.value = "";
   if (!file) return;
+  setMusic({ file, name: file.name }); // play it here straight away
+  const path = await shareMusicFile(file);
+  if (path) { if (music) { music.shared = true; music.sharedSrc = path; renderMusic(); } return; }
   saveMusicChoice({ kind: "file", name: file.name });
   try { await musicDbDo("readwrite", st => st.put(file, "music")); } catch {}
-  setMusic({ file, name: file.name });
 });
 musicVol.addEventListener("input", () => {
   musicVolume = Number(musicVol.value);
@@ -1773,11 +1786,13 @@ musicVol.addEventListener("input", () => {
   applyMusicVolume();
 });
 musicToggle.addEventListener("click", () => { musicPausedByYou = !musicPausedByYou; updateMusicPlayback(); });
-musicClear.addEventListener("click", () => {
+musicClear.addEventListener("click", async () => {
+  const wasShared = music && music.shared;
   saveMusicChoice(null);
   musicDbDo("readwrite", st => st.delete("music")).catch(() => {});
   stopMusic();
   renderMusic();
+  if (wasShared && !(await shareMusic(null))) return; // couldn't remove it for everyone: says why
   applyChannelMusic();
 });
 // Your first tap or key press lets the browser play sound: start the music if it was waiting.
@@ -1791,8 +1806,8 @@ musicAudio.addEventListener("error", () => {
   renderMusic();
 });
 
-// What you picked last time on this device.
-(async () => {
+// What you picked last time on this device (used only when nothing is saved for every screen).
+async function startDeviceMusic() {
   const saved = musicSaved();
   if (!saved) return;
   if (saved.kind === "link" && saved.src) return setMusic({ src: saved.src });
@@ -1802,8 +1817,173 @@ musicAudio.addEventListener("error", () => {
     if (file) setMusic({ file, name: saved.name });
     else saveMusicChoice(null);
   }
-})();
+}
 renderMusic();
+
+// ---------- Music for every screen ----------
+// On the website, 🎵 Music is saved in the site's channels.json on GitHub (files go in its music/ folder), so
+// every phone, computer and Notion page plays it until someone presses ✕ Remove. That needs a GitHub key on the
+// device doing the saving, the same key the Pook TV player uses for uploads. On your own computer, serve.py
+// saves it instead. Other screens pick up a change when they reload, or within 2 minutes.
+const GH_TOKEN_KEY = "pooktv-github-token";
+const MUSIC_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|webm|mp4|m4v|mov)$/i;
+let channelsCfg = null;     // channels.json as loaded
+let sharedMusic = null;     // its "music"
+let musicBackend = null;    // "local" (serve.py) | "github" | null
+let shareNote = "";
+const musicShareEl = document.getElementById("music-share");
+const musicKeyRow = document.getElementById("music-key-row");
+const musicKeyIn = document.getElementById("music-key");
+
+function ghTarget() {
+  const g = channelsCfg && channelsCfg.github;
+  return g && g.repo ? { repo: g.repo, branch: g.branch || "main", dir: String(g.dir || "").replace(/^\/+|\/+$/g, "") } : null;
+}
+function ghToken() { try { return localStorage.getItem(GH_TOKEN_KEY) || ""; } catch { return ""; } }
+async function detectMusicBackend() {
+  try {
+    const r = await fetch("shlawgtv-api/ping", { cache: "no-store" });
+    if (r.ok && r.headers.get("X-ShlawgTV-Api") === "1") return "local";
+  } catch {}
+  return ghTarget() ? "github" : null;
+}
+function renderShareStatus() {
+  const needKey = musicBackend === "github" && !ghToken();
+  musicKeyRow.hidden = !needKey;
+  let t = shareNote;
+  if (!t) {
+    if (music && music.shared) t = "✓ Saved for every screen until you press ✕ Remove.";
+    else if (musicBackend === "local") t = "Music you add here is saved for every screen that uses this computer's ShlawgTV.";
+    else if (needKey) t = "To keep music on every screen (phones, Notion…), this device needs your GitHub key once. Without it, music stays on this device only.";
+    else if (musicBackend === "github") t = "Music you add here is saved for every screen.";
+    else t = "Saved on this device only.";
+  }
+  musicShareEl.textContent = t;
+  musicShareEl.classList.toggle("mp-err", /^Couldn't/.test(t));
+}
+function shareStatus(t) { shareNote = t; renderShareStatus(); }
+
+const b64Text = s => btoa(unescape(encodeURIComponent(s)));
+const unb64Text = s => decodeURIComponent(escape(atob(String(s).replace(/\s/g, ""))));
+function fileToB64(f) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(",")[1] || "");
+    fr.onerror = () => reject(new Error("Couldn't read " + f.name));
+    fr.readAsDataURL(f);
+  });
+}
+async function ghApi(method, path, body) {
+  const g = ghTarget();
+  const url = `https://api.github.com/repos/${g.repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}` +
+    (method === "GET" ? `?ref=${encodeURIComponent(g.branch)}` : "");
+  const r = await fetch(url, {
+    method, cache: "no-store",
+    headers: Object.assign({ Authorization: `Bearer ${ghToken()}`, Accept: "application/vnd.github+json" },
+      body ? { "Content-Type": "application/json" } : {}),
+    body: body ? JSON.stringify(Object.assign({ branch: g.branch }, body)) : undefined,
+  });
+  if (r.status === 404 && method === "GET") return null;
+  if (r.status === 401) throw new Error("GitHub didn't accept the key. It may be wrong or expired.");
+  if (r.status === 403) throw new Error("The GitHub key isn't allowed to change this site (it needs Contents: read and write).");
+  if (r.status === 409 || r.status === 422) { const e = new Error("conflict"); e.conflict = true; throw e; }
+  if (!r.ok) throw new Error(`GitHub error ${r.status}.`);
+  return r.status === 204 ? null : r.json();
+}
+const ghPath = name => { const g = ghTarget(); return (g.dir ? g.dir + "/" : "") + name; };
+
+// Set (or with null, remove) the music for every screen. Returns true when it's saved.
+async function shareMusic(value) {
+  if (!musicBackend || (musicBackend === "github" && !ghToken())) { renderShareStatus(); return false; }
+  const old = sharedMusic;
+  shareStatus(value ? "Saving for every screen…" : "Removing from every screen…");
+  try {
+    if (musicBackend === "local") {
+      const r = await fetch("shlawgtv-api/music", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ music: value }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
+    } else {
+      for (let tries = 0; ; tries++) {
+        try {
+          const f = await ghApi("GET", ghPath(CHANNEL_LIST_FILE));
+          if (!f) throw new Error("channels.json isn't on the site.");
+          const cfg = JSON.parse(unb64Text(f.content));
+          if (value) cfg.music = value; else delete cfg.music;
+          await ghApi("PUT", ghPath(CHANNEL_LIST_FILE), {
+            message: value ? "ShlawgTV: set the music for every screen" : "ShlawgTV: remove the music",
+            content: b64Text(JSON.stringify(cfg, null, 2) + "\n"), sha: f.sha,
+          });
+          break;
+        } catch (e) { if (!e.conflict || tries >= 2) throw e; }
+      }
+      // tidy up a music file nobody uses any more (it stays in the site's history)
+      const oldSrc = old && (typeof old === "string" ? old : old.src);
+      const newSrc = value && (typeof value === "string" ? value : value.src);
+      if (oldSrc && oldSrc !== newSrc && /^music\//.test(oldSrc)) {
+        try { const f = await ghApi("GET", ghPath(oldSrc)); if (f) await ghApi("DELETE", ghPath(oldSrc), { message: "ShlawgTV: remove old music file", sha: f.sha }); } catch {}
+      }
+    }
+    sharedMusic = value || null;
+    if (channelsCfg) { if (value) channelsCfg.music = value; else delete channelsCfg.music; }
+    shareStatus(value ? (musicBackend === "github" ? "✓ Saved for every screen. Other screens get it within a couple of minutes." : "✓ Saved for every screen.")
+      : "Removed from every screen.");
+    setTimeout(() => { shareNote = ""; renderShareStatus(); }, 8000);
+    return true;
+  } catch (err) {
+    shareStatus(`Couldn't save it for every screen: ${err.message} It's playing on this device only.`);
+    return false;
+  }
+}
+
+// Upload a file for every screen; returns its path, or "" if it stays on this device.
+async function shareMusicFile(file) {
+  if (!musicBackend || (musicBackend === "github" && !ghToken())) { renderShareStatus(); return ""; }
+  if (!MUSIC_EXT.test(file.name)) { shareStatus("Couldn't save it for every screen: use an audio file (mp3, m4a, ogg, wav…)."); return ""; }
+  const max = musicBackend === "github" ? 95 : 300;
+  if (file.size > max * 1024 * 1024) { shareStatus(`Couldn't save it for every screen: it's over ${max} MB. It's playing on this device only.`); return ""; }
+  const ext = file.name.match(MUSIC_EXT)[0].toLowerCase();
+  const base = file.name.slice(0, -ext.length).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "music";
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  const path = `music/${base}-${stamp}${ext}`;
+  shareStatus(`Uploading ${file.name} for every screen…`);
+  try {
+    if (musicBackend === "local") {
+      const r = await fetch("shlawgtv-api/upload?name=" + encodeURIComponent(path.slice(6)), { method: "POST", body: file });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
+    } else {
+      await ghApi("PUT", ghPath(path), { message: `ShlawgTV: add music ${file.name}`, content: await fileToB64(file) });
+    }
+  } catch (err) {
+    shareStatus(`Couldn't upload it for every screen: ${err.message} It's playing on this device only.`);
+    return "";
+  }
+  return (await shareMusic({ src: path, title: file.name })) ? path : "";
+}
+
+document.getElementById("music-key-save").addEventListener("click", () => {
+  const k = musicKeyIn.value.trim();
+  if (!k) return musicKeyIn.focus();
+  try { localStorage.setItem(GH_TOKEN_KEY, k); } catch {}
+  musicKeyIn.value = "";
+  shareStatus("Key saved on this device. Music you add now is kept for every screen.");
+  setTimeout(() => { shareNote = ""; renderShareStatus(); }, 6000);
+});
+
+// channels.json was (re)loaded: take its music and remember where saving goes.
+async function useChannelsConfig(cfg) {
+  channelsCfg = cfg || null;
+  const before = JSON.stringify(sharedMusic);
+  sharedMusic = (cfg && cfg.music) || null;
+  if (musicBackend === null) musicBackend = await detectMusicBackend();
+  renderShareStatus();
+  return before !== JSON.stringify(sharedMusic);
+}
+// Every 2 minutes: has someone changed the music on another screen?
+setInterval(async () => {
+  try {
+    const cfg = await getJson(CHANNEL_LIST_FILE);
+    if (await useChannelsConfig(cfg)) applyChannelMusic();
+  } catch {}
+}, 2 * 60 * 1000);
 
 // ---------- Plex ----------
 // Channel files can pull shows, movies and playlists from your Plex server:
@@ -2570,18 +2750,24 @@ function setupRemote() {
 async function loadChannelList() {
   const only = params.get("config");
   if (only) {
-    // just that channel, but still respect "plex": false from channels.json (the public site)
-    try { const list = await getJson(CHANNEL_LIST_FILE); if (list.plex === false) { plexBtn.hidden = true; plexPanel.hidden = true; } } catch {}
+    // just that channel, but still use channels.json's "plex": false and shared music (the public site)
+    try {
+      const list = await getJson(CHANNEL_LIST_FILE);
+      if (list.plex === false) { plexBtn.hidden = true; plexPanel.hidden = true; }
+      await useChannelsConfig(list);
+    } catch { await useChannelsConfig(null); }
     return [{ file: only }];
   }
   try {
     const list = await getJson(CHANNEL_LIST_FILE);
+    await useChannelsConfig(list);
     defaultLogo = list.logo || null;
     // "plex": false in channels.json hides the Plex button (the public Notion site uses this)
     if (list.plex === false) { plexBtn.hidden = true; plexPanel.hidden = true; }
     const chs = (Array.isArray(list.channels) ? list.channels : []).filter(c => c && c.file);
     if (chs.length) return chs;
   } catch {}
+  if (!channelsCfg) await useChannelsConfig(null);
   for (const file of ["channel.json", FALLBACK_CHANNEL_FILE]) {
     try { await getJson(file); return [{ file }]; } catch {}
   }

@@ -16,5 +16,10 @@
       "name": "Pook TV",
       "file": "../channel.json"
     }
-  ]
+  ],
+  "github": {
+    "repo": "Mookster4377/notion-embeds",
+    "branch": "main",
+    "dir": "shlawgtv"
+  }
 }
