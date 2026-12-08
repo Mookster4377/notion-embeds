@@ -133,6 +133,15 @@
   .yt-videos .entry.yt-video:hover { color: var(--text); }
   .yt-videos .entry.yt-video.playing { color: var(--accent); font-weight: 600; }
   .yt-loading { padding: 4px 16px 4px 54px; font-size: 13px; color: var(--muted); }
+  .yt-note { padding: 2px 16px 8px 36px; font-size: 12px; color: var(--muted); }
+  .folder-items .yt-note { padding-left: 54px; }
+  .yt-note .yt-shuffle { margin-top: 4px; }
+  .yt-key-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+  .yt-key-form[hidden] { display: none; }
+  .yt-key-form input { flex: 1 1 180px; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; padding: 4px 8px; }
+  .yt-key-form input[hidden] { display: none; }
+  .yt-key-form a { color: var(--accent); }
+  .yt-key-status { flex-basis: 100%; }
   .slot { display: flex; gap: 10px; padding: 5px 16px; }
   .slot time { color: var(--muted); min-width: 5.2em; font-variant-numeric: tabular-nums; }
   .slot.on-now { color: var(--live); font-weight: 600; }
@@ -447,7 +456,7 @@ function addPlaylistVideoList(entry, li) {
   li.append(row, list);
 
   const idsPromise = getPlaylistIds(info.list);
-  idsPromise.then(ids => { label.textContent = ids.length ? `${ids.length} videos` : "Couldn't load videos"; })
+  idsPromise.then(ids => { label.textContent = ids.length ? `${ids.length} videos` : "Couldn't load videos"; addYtKeyNote(li, info.list, ids); })
     .catch(() => { label.textContent = "Couldn't load videos"; });
 
   let filled = false;
@@ -870,11 +879,34 @@ function getYtPlayer() {
   return ytPlayerPromise;
 }
 
-// The video IDs in a playlist. Uses a hidden helper player so the main player isn't disturbed.
+// The video IDs in a playlist. With a YouTube API key: all of them, from YouTube's Data API.
+// Without one (or if the key fails): the first 200, from a hidden helper player (YouTube's limit).
 const ytIdsCache = new Map();
+const ytIdsSource = new Map();   // list -> "api" | "player"
 function getPlaylistIds(list) {
   if (!ytIdsCache.has(list)) {
-    const job = loadYouTubeApi().then(() => new Promise(resolve => {
+    const key = ytApiKey();
+    const viaApi = key
+      ? playlistFromApi(list, key).then(vids => {
+          ytApiProblem = "";
+          for (const v of vids) if (!ytTitleCache.has(v.id)) ytTitleCache.set(v.id, Promise.resolve(v.title));
+          return vids.map(v => v.id);
+        }).catch(err => { ytApiProblem = err.message; return null; })
+      : Promise.resolve(null);
+    const job = viaApi.then(ids => {
+      if (ids && ids.length) { ytIdsSource.set(list, "api"); return ids; }
+      ytIdsSource.set(list, "player");
+      return playlistFromPlayer(list);
+    });
+    ytIdsCache.set(list, job.then(
+      ids => { if (!ids.length) ytIdsCache.delete(list); return ids; },
+      err => { ytIdsCache.delete(list); throw err; }
+    ));
+  }
+  return ytIdsCache.get(list);
+}
+function playlistFromPlayer(list) {
+  return loadYouTubeApi().then(() => new Promise(resolve => {
       const holder = document.createElement("div");
       holder.style.cssText = "position:absolute;left:-9999px;top:0;width:200px;height:120px;overflow:hidden;";
       const target = document.createElement("div");
@@ -893,12 +925,127 @@ function getPlaylistIds(list) {
         },
       });
     }));
-    ytIdsCache.set(list, job.then(
-      ids => { if (!ids.length) ytIdsCache.delete(list); return ids; },
-      err => { ytIdsCache.delete(list); throw err; }
-    ));
+}
+
+// ---------- YouTube API key: whole playlists ----------
+// YouTube's embedded player only lists a playlist's first 200 videos. A YouTube Data API key ("youtubeApiKey"
+// in channels.json, added from the guide) lets ShlawgTV read all of them. It's saved for every screen like
+// 🎵 Music; where that isn't possible, it's kept on this device only.
+const YT_KEY_LOCAL = "shlawgTv.youtubeApiKey";
+let ytApiProblem = "";
+function ytApiKey() {
+  if (channelsCfg && channelsCfg.youtubeApiKey) return channelsCfg.youtubeApiKey;
+  try { return localStorage.getItem(YT_KEY_LOCAL) || ""; } catch { return ""; }
+}
+function ytApiErrorText(j, status) {
+  const e = (j && j.error) || {};
+  const reason = (e.errors && e.errors[0] && e.errors[0].reason) || "";
+  const msg = e.message || "";
+  if (/not valid|keyInvalid|badRequest/i.test(msg + " " + reason) && status === 400) return "YouTube says the key isn't valid.";
+  if (/referer|referrer/i.test(msg)) return "the key isn't allowed on this website address (check the key's website restrictions).";
+  if (reason === "quotaExceeded") return "the key has used up today's free YouTube allowance; it resets tomorrow.";
+  if (/has not been used|disabled|accessNotConfigured/i.test(msg + " " + reason)) return "YouTube Data API v3 isn't turned on for the key's Google Cloud project.";
+  if (status === 404) return "YouTube can't find that playlist (is it private?).";
+  return msg || `YouTube error ${status}.`;
+}
+async function playlistFromApi(list, key) {
+  const vids = [];
+  let page = "";
+  for (let n = 0; n < 200; n++) {   // 50 a page; 200 pages = 10,000 videos
+    const u = "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,status&maxResults=50" +
+      `&playlistId=${encodeURIComponent(list)}&key=${encodeURIComponent(key)}` + (page ? `&pageToken=${encodeURIComponent(page)}` : "");
+    let r;
+    try { r = await fetch(u, { cache: "no-store" }); } catch { throw new Error("couldn't reach YouTube."); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(ytApiErrorText(j, r.status));
+    for (const it of j.items || []) {
+      const sn = it.snippet || {};
+      const id = sn.resourceId && sn.resourceId.videoId;
+      const priv = it.status && it.status.privacyStatus;
+      if (!id || priv === "private" || priv === "privacyStatusUnspecified" || sn.title === "Deleted video" || sn.title === "Private video") continue;
+      vids.push({ id, title: sn.title || "" });
+    }
+    page = j.nextPageToken;
+    if (!page) break;
   }
-  return ytIdsCache.get(list);
+  return vids;
+}
+
+// Save a setting (like the YouTube key) in channels.json for every screen: serve.py on your computer,
+// or GitHub on the website. Throws "needs-github-key" or "no-saving" when it can't.
+async function saveSetting(name, value) {
+  if (musicBackend === "local") {
+    const r = await fetch("shlawgtv-api/setting", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, value }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
+  } else if (musicBackend === "github") {
+    if (!ghToken()) throw new Error("needs-github-key");
+    for (let tries = 0; ; tries++) {
+      try {
+        const f = await ghApi("GET", ghPath(CHANNEL_LIST_FILE));
+        if (!f) throw new Error("channels.json isn't on the site.");
+        const cfg = JSON.parse(unb64Text(f.content));
+        if (value) cfg[name] = value; else delete cfg[name];
+        await ghApi("PUT", ghPath(CHANNEL_LIST_FILE), {
+          message: `ShlawgTV: ${value ? "set" : "remove"} ${name}`,
+          content: b64Text(JSON.stringify(cfg, null, 2) + "\n"), sha: f.sha,
+        });
+        break;
+      } catch (e) { if (!e.conflict || tries >= 2) throw e; }
+    }
+  } else throw new Error("no-saving");
+  if (channelsCfg) { if (value) channelsCfg[name] = value; else delete channelsCfg[name]; }
+}
+
+// The note under a playlist in the guide: "only 200 of them", with a form to add the key.
+function addYtKeyNote(li, list, ids) {
+  const old = li.querySelector(".yt-note");
+  if (old) old.remove();
+  const fromPlayer = ytIdsSource.get(list) === "player";
+  if (!(fromPlayer && (ids.length >= 200 || ytApiProblem))) return;
+  const note = document.createElement("div");
+  note.className = "yt-note";
+  const text = document.createElement("span");
+  text.textContent = ytApiProblem
+    ? `The YouTube API key didn't work: ${ytApiProblem} Showing the first ${ids.length}.`
+    : "YouTube only lets the player list a playlist's first 200 videos. Add a YouTube API key to show them all.";
+  const open = document.createElement("button");
+  open.className = "yt-shuffle";
+  open.textContent = ytApiProblem ? "Change key" : "Add a YouTube API key";
+  note.append(text, " ", open);
+  const form = document.createElement("div");
+  form.className = "yt-key-form";
+  form.hidden = true;
+  form.innerHTML = `<input type="password" class="yt-key-in" placeholder="YouTube API key (AIza…)" autocomplete="off" aria-label="YouTube API key">` +
+    `<input type="password" class="gh-key-in" placeholder="GitHub key, to save it for every screen" autocomplete="off" aria-label="GitHub key" hidden>` +
+    `<button class="yt-shuffle yt-key-save">Save key</button>` +
+    `<a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Get a key (Google Cloud)</a>` +
+    `<span class="yt-key-status"></span>`;
+  note.appendChild(form);
+  const keyIn = form.querySelector(".yt-key-in"), ghIn = form.querySelector(".gh-key-in"), status = form.querySelector(".yt-key-status");
+  ghIn.hidden = !(musicBackend === "github" && !ghToken());
+  open.addEventListener("click", () => { form.hidden = !form.hidden; if (!form.hidden) keyIn.focus(); });
+  form.querySelector(".yt-key-save").addEventListener("click", async () => {
+    const key = keyIn.value.trim();
+    if (!key) return keyIn.focus();
+    if (ghIn.value.trim()) { try { localStorage.setItem(GH_TOKEN_KEY, ghIn.value.trim()); } catch {} ghIn.value = ""; }
+    status.textContent = "Checking the key with YouTube…";
+    let vids;
+    try { vids = await playlistFromApi(list, key); }
+    catch (err) { status.textContent = `That key didn't work: ${err.message}`; return; }
+    let where = "for every screen";
+    try { await saveSetting("youtubeApiKey", key); }
+    catch (err) {
+      try { localStorage.setItem(YT_KEY_LOCAL, key); } catch {}
+      where = err.message === "needs-github-key" ? "on this device only (add your GitHub key to save it for every screen)"
+        : err.message === "no-saving" ? "on this device only" : `on this device only (couldn't save it for every screen: ${err.message})`;
+    }
+    keyIn.value = "";
+    status.textContent = `✓ Works: ${vids.length} videos. Saved ${where}.`;
+    ytApiProblem = "";
+    ytIdsCache.clear();
+    setTimeout(() => renderGuide(), 1500);
+  });
+  li.appendChild(note);
 }
 
 // Video titles from YouTube, six at a time.
