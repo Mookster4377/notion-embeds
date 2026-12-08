@@ -147,6 +147,8 @@
   }
 
   function isYouTube(entry) { return !!(entry && entry.youtube); }
+  // The video ID of a YouTube commercial (one video, not a playlist), or "".
+  function adYouTubeId(entry) { const y = isYouTube(entry) && parseYouTube(entry.youtube); return (y && y.video) || ""; }
 
   // "tiktok": a TikTok video link (https://www.tiktok.com/@user/video/7556340985001676062)
   // or just the long number. Returns { id }, { short: true } for vm./vt.tiktok.com links
@@ -262,7 +264,8 @@
   // YouTube entries become a single "youtube" segment (their length isn't known in advance);
   // commercial breaks between YouTube videos are handled by the player.
   async function buildTimeline({ items, ads = [], breaks = null, rand = Math.random, getDuration }) {
-    ads = ads.filter(e => !isOnline(e)); // commercials must be video files, pictures or title cards
+    // commercials: video files, pictures, title cards or single YouTube videos (not playlists or TikToks)
+    ads = ads.filter(e => (isYouTube(e) ? !!adYouTubeId(e) : !isTikTok(e)));
     const bump = breaks && breaks.bumpers;
     const bumperEntries = bump ? [...bump.first, ...bump.last] : [];
     const srcs = [...new Set([...items, ...ads, ...bumperEntries]
@@ -299,7 +302,8 @@
           pick = adPool[Math.floor(rand() * adPool.length)];
         }
         lastAd = pick;
-        segments.push({ kind: "ad", entry: pick, src: pick.src, from: 0, to: durOf(pick), still: isStill(pick) });
+        if (isYouTube(pick)) segments.push({ kind: "ad", entry: pick, youtube: parseYouTube(pick.youtube), from: 0, to: 0 });
+        else segments.push({ kind: "ad", entry: pick, src: pick.src, from: 0, to: durOf(pick), still: isStill(pick) });
       }
       addBumper(pickLast(), "last");
     }
@@ -357,7 +361,7 @@
   const api = { parseTime, parseDays, findCurrentSlot, todaysSlots, resolveSlotItems,
     parseBreaks, parseBumpers, makePicker, buildTimeline, locate, seededRandom, shuffle,
     parseYouTube, isYouTube, parseTikTok, isTikTok, isOnline,
-    isCard, isImage, isStill, stillSeconds, adaptChannel };
+    isCard, isImage, isStill, stillSeconds, adaptChannel, adYouTubeId };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PookSchedule = api;
 })(typeof window !== "undefined" ? window : globalThis);
