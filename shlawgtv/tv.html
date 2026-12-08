@@ -32,11 +32,10 @@
   #yt-wrap { position: absolute; inset: 0; background: #000; }
   #yt-wrap[hidden] { display: none; }
   #yt-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
-  /* YouTube commercials play in their own player; a clear layer on top stops clicks going to YouTube */
+  /* YouTube commercials play in their own player */
   #yt-ad-wrap { position: absolute; inset: 0; background: #000; }
   #yt-ad-wrap[hidden] { display: none; }
   #yt-ad-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
-  #yt-ad-wrap .ad-shield { position: absolute; inset: 0; }
   #tt-wrap { position: absolute; inset: 0; background: #000; }
   #tt-wrap[hidden] { display: none; }
   #tt-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
@@ -292,7 +291,7 @@
   <div class="screen">
     <video id="player" controls playsinline controlslist="nofullscreen"></video>
     <div id="yt-wrap" hidden><div id="yt-player"></div></div>
-    <div id="yt-ad-wrap" hidden><div id="yt-ad-player"></div><div class="ad-shield"></div></div>
+    <div id="yt-ad-wrap" hidden><div id="yt-ad-player"></div></div>
     <div id="tt-wrap" hidden></div>
     <div class="still" id="still" hidden>
       <img id="still-img" alt="" hidden>
@@ -1330,7 +1329,8 @@ function stopTikTok() {
 // ---------- YouTube commercials ----------
 // A commercial can be a single YouTube video: { "title": "…", "youtube": "https://www.youtube.com/watch?v=…" }.
 // It plays in its own player, so a YouTube show waits paused underneath and carries on exactly where it was.
-// One that won't play (removed, blocked, no internet) is skipped after 15 seconds.
+// On the website YouTube may first play an ad of its own (its player reports "not started" meanwhile, and its
+// Skip Ad button works), so only one that still hasn't started after 90 seconds is skipped. Errors skip at once.
 const ytAdWrap = document.getElementById("yt-ad-wrap");
 let ytAdPlayerPromise = null, ytAdPlayer = null;
 let ytAd = null;          // { entry, onDone, started, done, timer }
@@ -1357,7 +1357,7 @@ async function playYtAd(entry, onDone) {
   const me = { entry, onDone, started: false, done: false, timer: 0 };
   ytAd = me;
   const id = S.adYouTubeId(entry);
-  me.timer = setTimeout(() => { if (ytAd === me && !me.started) finishYtAd(me); }, 15000);
+  me.timer = setTimeout(() => { if (ytAd === me && !me.started) finishYtAd(me); }, 90000);
   if (!id) return finishYtAd(me);
   let p;
   try { p = await getYtAdPlayer(); } catch { return finishYtAd(me); }
