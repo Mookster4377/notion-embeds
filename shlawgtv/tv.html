@@ -218,6 +218,40 @@
   body.theater .screen[data-shape="tall"] { height: calc(100vh - 150px); }
   body.theater aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; padding-bottom: 24px; }
   #theater-btn.active { border-color: var(--accent); color: var(--accent); }
+  /* ---- editor ---- */
+  body.editing #guide { display: none; }
+  body.editing.no-guide { grid-template-columns: 1fr 340px; }
+  #editor[hidden] { display: none; }
+  #edit-btn.active { border-color: var(--accent); color: var(--accent); }
+  .editor { padding: 12px 14px 28px; font-size: 14px; }
+  .editor h2 { font-size: 15px; margin: 0; }
+  .editor h3 { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .editor p, .editor .ed-help { color: var(--muted); font-size: 13px; margin: 4px 0; }
+  .editor a { color: var(--accent); }
+  .ed-head { display: flex; align-items: center; gap: 8px; }
+  .ed-head h2 { margin-right: auto; }
+  .editor input, .editor textarea, .editor select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; padding: 5px 8px; min-width: 0;
+  }
+  .editor textarea { width: 100%; min-height: 4.5em; resize: vertical; }
+  .editor button { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+  .editor button:hover { background: var(--hover); }
+  .editor button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .editor button:disabled { opacity: .5; cursor: default; }
+  .ed-row { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+  .ed-row label { color: var(--muted); font-size: 13px; }
+  .ed-row input[type=number] { width: 4.5em; }
+  .ed-list { list-style: none; margin: 0; padding: 0; }
+  .ed-item { display: flex; align-items: center; gap: 4px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+  .ed-item input { flex: 1 1 auto; padding: 3px 6px; font-size: 13px; }
+  .ed-item .ed-kind { font-size: 11px; color: var(--muted); min-width: 4.2em; text-align: right; }
+  .ed-item button { padding: 1px 6px; font-size: 12px; }
+  .ed-add { margin-top: 8px; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; }
+  .ed-add[hidden] { display: none; }
+  .ed-status { position: sticky; bottom: 0; margin-top: 14px; padding: 6px 8px; border-radius: 6px; background: var(--bg); font-size: 13px; color: var(--muted); }
+  .ed-status:empty { display: none; }
+  .ed-status.err { color: #ff8a80; }
+  .ed-status.ok { color: #6ee7a0; }
   #guide-btn.active { border-color: var(--accent); color: var(--accent); }
   /* background music: a track that repeats under everything */
   #music-btn.active { border-color: var(--accent); color: var(--accent); }
@@ -269,6 +303,7 @@
       <button id="guide-btn" title="Show or hide the guide (G)">☰ Guide</button>
       <button id="music-btn" title="Background music that repeats">🎵 Music</button>
       <button id="plex-btn" title="Connect your Plex server">▶ Plex</button>
+      <button id="edit-btn" title="Edit this channel: add videos, rename, reorder, remove">✎ Edit</button>
       <button id="theater-btn" title="Theater mode: a wide screen with the guide underneath (T)">▭ Theater</button>
       <button id="fs-btn" title="Full screen, with the channel logo (F)">⛶ Full screen</button>
     </div>
@@ -330,6 +365,7 @@
   <div class="upnext" id="upnext"></div>
 </main>
 <aside id="guide" aria-label="Channel guide"></aside>
+<aside id="editor" class="editor" aria-label="Channel editor" hidden></aside>
 
 <script src="pook-schedule.js"></script>
 <script>
@@ -627,7 +663,7 @@ function renderGuide() {
     guide.append(title, list);
   }
   renderSchedule();
-  if (!playlist.length && !hasSchedule()) guide.innerHTML = `<p class="empty">No videos on this channel yet.</p>`;
+  if (!playlist.length && !hasSchedule()) guide.innerHTML = `<p class="empty">No videos on this channel yet. Press ✎ Edit to add some.</p>`;
   renderPlexNotes();
 }
 
@@ -2576,6 +2612,356 @@ if ("IntersectionObserver" in window) {
   }).observe(document.querySelector(".screen"));
 }
 
+// ---------- Editor (✎ Edit) ----------
+// Edit the channel you're watching, right on the page: add YouTube/TikTok links, upload video or picture files,
+// add title cards, rename, reorder and remove things, change the commercial breaks, and make new channels.
+// It changes the channel file itself, so every screen gets the changes: on your computer serve.py saves it;
+// on the website it's saved to GitHub with your GitHub key (the same one 🎵 Music uses).
+const editBtn = document.getElementById("edit-btn");
+const editorEl = document.getElementById("editor");
+const ED_SECTIONS = [["shows", "Shows"], ["movies", "Movies"], ["commercials", "Commercials"]];
+const MEDIA_EXT = /\.(mp4|m4v|webm|mov|png|jpe?g|gif|webp)$/i;
+let editing = false, edRaw = null, edBusy = false, edMsg = "", edMsgCls = "", edLoadError = "";
+const edOpenAdd = new Set();   // which "＋ Add" boxes are open
+
+function chFile() { return channels[channelIndex] && channels[channelIndex].file; }
+function mk(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function normPath(p) {
+  const out = [];
+  for (const part of p.split("/")) { if (part === "..") out.pop(); else if (part && part !== ".") out.push(part); }
+  return out.join("/");
+}
+// where a file next to this page lives in the GitHub repo
+function repoPathFor(file) { const g = ghTarget(); return normPath((g && g.dir ? g.dir + "/" : "") + file); }
+function canSave() { return musicBackend === "local" || (musicBackend === "github" && !!ghToken()); }
+
+async function readRaw(file) {
+  if (musicBackend === "github") {
+    const f = await ghApi("GET", repoPathFor(file));
+    if (!f) throw new Error(`${file} isn't on the site.`);
+    return JSON.parse(unb64Text(f.content));
+  }
+  const r = await fetch(file, { cache: "no-store" });
+  if (!r.ok) throw new Error(`couldn't read ${file} (${r.status})`);
+  return r.json();
+}
+async function writeRaw(file, obj, message) {
+  const text = JSON.stringify(obj, null, 2) + "\n";
+  if (musicBackend === "local") {
+    const r = await fetch("shlawgtv-api/save?file=" + encodeURIComponent(file), { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
+    return;
+  }
+  for (let tries = 0; ; tries++) {
+    try {
+      const path = repoPathFor(file);
+      const f = await ghApi("GET", path);
+      await ghApi("PUT", path, Object.assign({ message, content: b64Text(text) }, f ? { sha: f.sha } : {}));
+      return;
+    } catch (e) { if (!e.conflict || tries >= 2) throw e; }
+  }
+}
+function edStatus(msg, cls = "") { edMsg = msg; edMsgCls = cls; const el = editorEl.querySelector(".ed-status"); if (el) { el.textContent = msg; el.className = "ed-status " + cls; } }
+const savedNote = () => musicBackend === "github" ? "✓ Saved for every screen. Other screens get it within a couple of minutes." : "✓ Saved.";
+
+// Re-read the file, change it, save it, then show the result straight away.
+async function edit(mutate, message) {
+  if (edBusy) return false;
+  edBusy = true;
+  edStatus("Saving…");
+  const file = chFile();
+  let ok = false;
+  try {
+    const raw = await readRaw(file);
+    for (const [k] of ED_SECTIONS) if (!Array.isArray(raw[k])) raw[k] = [];
+    if (mutate(raw) === false) throw new Error("nothing to change");
+    await writeRaw(file, raw, "ShlawgTV editor: " + message);
+    edRaw = raw;
+    await applyEditedChannel(raw);
+    edStatus(savedNote(), "ok");
+    ok = true;
+  } catch (err) {
+    edStatus("Couldn't save: " + err.message, "err");
+  }
+  edBusy = false;
+  renderEditor();
+  return ok;
+}
+async function applyEditedChannel(raw) {
+  const ch = channels[channelIndex];
+  let loaded = rebasePaths(S.adaptChannel(raw), ch.file);
+  if (channelUsesPlex(loaded)) loaded = await expandPlex(loaded);
+  channel = loaded;
+  if (raw.name) {
+    setChannelName(raw.name);
+    if (chSelect.options[channelIndex]) chSelect.options[channelIndex].textContent = `${channelIndex + 1}. ${raw.name}`;
+  }
+  applyLogo();
+  renderGuide();
+  updateLiveButton();
+}
+// the same entry in a freshly read list (someone may have changed it meanwhile)
+function findEntry(list, entry, fallback) {
+  const want = JSON.stringify(entry);
+  const i = list.findIndex(e => JSON.stringify(e) === want);
+  return i >= 0 ? i : fallback;
+}
+function entryKind(e) {
+  if (!e || typeof e !== "object") return "?";
+  if (e.plex) return "Plex";
+  if (e.youtube) { const y = S.parseYouTube(e.youtube); return y && y.list ? "Playlist" : "YouTube"; }
+  if (e.tiktok) return "TikTok";
+  if (S.isCard(e)) return "Card";
+  if (S.isImage(e)) return "Picture";
+  return "File";
+}
+function plexText(e) { const q = e.plex || {}; return q.show || q.movie || q.playlist || q.library || "Plex"; }
+
+// Links pasted into an "Add" box -> entries (titles from YouTube where it can)
+async function entriesFromText(text, folder) {
+  const out = [], skipped = [];
+  for (const raw of text.split(/[\s,]+/).map(t => t.trim()).filter(Boolean)) {
+    const yt = S.parseYouTube(raw);
+    const tt = !yt && S.parseTikTok(raw);
+    let e = null;
+    if (yt) {
+      e = { youtube: raw };
+      let title = "";
+      if (yt.video && !yt.list) title = await getVideoTitle(yt.video);
+      else {
+        try {
+          const r = await fetch("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent("https://www.youtube.com/playlist?list=" + yt.list));
+          if (r.ok) title = (await r.json()).title || "";
+        } catch {}
+      }
+      e.title = title || (yt.list ? "YouTube playlist" : "YouTube video");
+    } else if (tt && tt.id) e = { title: "TikTok video", tiktok: raw };
+    else if (/^https?:\/\//i.test(raw) && MEDIA_EXT.test(raw.split(/[?#]/)[0])) e = { title: decodeURIComponent(raw.split(/[?#]/)[0].split("/").pop()), src: raw };
+    if (e) { if (folder) e.folder = folder; out.push(e); } else skipped.push(raw);
+  }
+  return { out, skipped };
+}
+
+// Upload a video or picture next to the channel file; returns the path the channel file uses for it.
+async function uploadMedia(file) {
+  if (!MEDIA_EXT.test(file.name)) throw new Error(`${file.name} isn't a video (mp4, webm, mov) or picture (png, jpg, gif, webp).`);
+  const max = musicBackend === "github" ? 95 : 1024;
+  if (file.size > max * 1024 * 1024) throw new Error(`${file.name} is over ${max} MB.` + (musicBackend === "github" ? " Put long videos on YouTube (unlisted is fine) and paste the link instead." : ""));
+  const ext = file.name.match(MEDIA_EXT)[0].toLowerCase();
+  const base = file.name.slice(0, -ext.length).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "video";
+  const name = `${base}-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}${ext}`;
+  const cf = chFile();
+  const dirOf = f => f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : "";
+  const nextToPage = !dirOf(cf);
+  const folder = nextToPage ? "videos/uploads" : "media";   // the old Pook TV player keeps uploads in media/
+  if (musicBackend === "local") {
+    const r = await fetch(`shlawgtv-api/upload-media?name=${encodeURIComponent(name)}`, { method: "POST", body: file });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
+  } else {
+    await ghApi("PUT", repoPathFor(dirOf(cf) + folder + "/" + name), { message: `ShlawgTV editor: upload ${file.name}`, content: await fileToB64(file) });
+  }
+  return folder + "/" + name;
+}
+
+async function newChannel(name) {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "channel";
+  let file = `${slug}.json`, n = 2;
+  while (channels.some(c => c.file === file)) file = `${slug}-${n++}.json`;
+  edBusy = true;
+  edStatus("Making the channel…");
+  try {
+    await writeRaw(file, { name, breaks: { ads: 1, everyMinutes: 10 }, shows: [], movies: [], commercials: [] }, `ShlawgTV editor: new channel ${name}`);
+    const list = await readRaw(CHANNEL_LIST_FILE);
+    list.channels = Array.isArray(list.channels) ? list.channels : [];
+    list.channels.push({ name, file });
+    await writeRaw(CHANNEL_LIST_FILE, list, `ShlawgTV editor: add channel ${name}`);
+    channels.push({ name, file });
+    fillChannelSelect();
+    edBusy = false;
+    switchChannel(channels.length - 1);
+    edStatus(`✓ Made "${name}" (CH ${channels.length}). Add some videos below.`, "ok");
+  } catch (err) {
+    edBusy = false;
+    edStatus("Couldn't make the channel: " + err.message, "err");
+  }
+}
+
+async function loadEditor() {
+  edRaw = null;
+  edLoadError = "";
+  renderEditor();
+  if (!canSave()) return;
+  try { edRaw = await readRaw(chFile()); } catch (err) { edLoadError = err.message; }
+  renderEditor();
+}
+
+function renderEditor() {
+  if (!editing) return;
+  editorEl.innerHTML = "";
+  const head = mk("div", "ed-head");
+  head.append(mk("h2", "", "✎ Editing this channel"));
+  const done = mk("button", "primary", "Done");
+  done.addEventListener("click", () => setEditing(false));
+  head.append(done);
+  editorEl.append(head);
+
+  if (!musicBackend) {
+    editorEl.append(mk("p", "", "Editing needs the website, or ShlawgTV started with python3 serve.py on your computer."));
+    return;
+  }
+  if (musicBackend === "github" && !ghToken()) {
+    editorEl.append(mk("p", "", "To save changes for every screen, this device needs your GitHub key once (the same one 🎵 Music and the Pook TV player use)."));
+    const row = mk("div", "ed-row");
+    const k = mk("input"); k.type = "password"; k.placeholder = "github_pat_…"; k.autocomplete = "off"; k.style.flex = "1";
+    const b = mk("button", "primary", "Save key");
+    b.addEventListener("click", () => { const v = k.value.trim(); if (!v) return k.focus(); try { localStorage.setItem(GH_TOKEN_KEY, v); } catch {} renderShareStatus(); loadEditor(); });
+    row.append(k, b);
+    editorEl.append(row);
+    const help = mk("p", "ed-help");
+    help.innerHTML = `No key yet? <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make one</a>: repository access <b>only notion-embeds</b>, permission <b>Contents: Read and write</b>.`;
+    editorEl.append(help);
+    return;
+  }
+  if (edLoadError) { editorEl.append(mk("p", "", "Couldn't open this channel's file: " + edLoadError)); return; }
+  if (!edRaw) { editorEl.append(mk("p", "", "Opening the channel file…")); return; }
+  const raw = edRaw;
+
+  // channel name
+  editorEl.append(mk("h3", "", "Channel"));
+  const nameRow = mk("div", "ed-row");
+  const nameIn = mk("input"); nameIn.value = raw.name || ""; nameIn.placeholder = "Channel name"; nameIn.style.flex = "1";
+  nameIn.addEventListener("change", () => { const v = nameIn.value.trim(); if (v) edit(r => { r.name = v; }, "rename channel"); });
+  nameRow.append(nameIn);
+  editorEl.append(nameRow);
+
+  // breaks (ShlawgTV's "breaks", or the old Pook TV names)
+  const pook = !raw.breaks && ("adsPerBreak" in raw || "breakEveryMinutes" in raw);
+  const b = raw.breaks || { ads: raw.adsPerBreak != null ? raw.adsPerBreak : 0, everyMinutes: raw.breakEveryMinutes || 0 };
+  const brRow = mk("div", "ed-row");
+  const adsIn = mk("input"); adsIn.type = "number"; adsIn.min = "0"; adsIn.max = "10"; adsIn.value = String(Number(b.ads) || 0);
+  const evIn = mk("input"); evIn.type = "number"; evIn.min = "0"; evIn.max = "120"; evIn.value = String(Number(b.everyMinutes) || 0);
+  const saveBreaks = () => edit(r => {
+    const ads = Math.max(0, Math.floor(Number(adsIn.value) || 0)), every = Math.max(0, Number(evIn.value) || 0);
+    if (pook) { r.adsPerBreak = ads; r.breakEveryMinutes = every; }
+    else r.breaks = Object.assign({}, r.breaks, { ads, everyMinutes: every });
+  }, "change commercial breaks");
+  adsIn.addEventListener("change", saveBreaks);
+  evIn.addEventListener("change", saveBreaks);
+  brRow.append(mk("label", "", "Commercials per break"), adsIn, mk("label", "", "and every"), evIn, mk("label", "", "min"));
+  editorEl.append(brRow);
+  editorEl.append(mk("p", "ed-help", "Breaks come between videos; \"every\" also breaks inside long videos (0 = only between). 0 commercials = no breaks."));
+
+  // sections
+  for (const [key, label] of ED_SECTIONS) {
+    const list = Array.isArray(raw[key]) ? raw[key] : [];
+    editorEl.append(mk("h3", "", `${label} (${list.length})`));
+    const ul = mk("ul", "ed-list");
+    list.forEach((e, i) => {
+      const li = mk("li", "ed-item");
+      const t = mk("input");
+      t.value = e.title || (e.plex ? plexText(e) : e.card || e.youtube || e.src || e.tiktok || "");
+      t.title = e.youtube || e.src || e.tiktok || (e.card ? "Title card" : "") || "";
+      t.disabled = !!e.plex;
+      t.addEventListener("change", () => { const v = t.value.trim(); edit(r => { const j = findEntry(r[key], e, i); if (!r[key][j]) return false; r[key][j].title = v; }, `rename ${label.toLowerCase()} item`); });
+      const kind = mk("span", "ed-kind", entryKind(e) + (e.folder ? " · " + e.folder : ""));
+      const up = mk("button", "", "↑"); up.title = "Move up"; up.disabled = i === 0;
+      const down = mk("button", "", "↓"); down.title = "Move down"; down.disabled = i === list.length - 1;
+      const del = mk("button", "", "✕"); del.title = "Remove from the channel";
+      const move = d => edit(r => { const j = findEntry(r[key], e, i), k = j + d; if (k < 0 || k >= r[key].length) return false; [r[key][j], r[key][k]] = [r[key][k], r[key][j]]; }, `reorder ${label.toLowerCase()}`);
+      up.addEventListener("click", () => move(-1));
+      down.addEventListener("click", () => move(1));
+      del.addEventListener("click", () => { if (confirm(`Remove "${t.value}" from ${label}?`)) edit(r => { const j = findEntry(r[key], e, i); if (!r[key][j]) return false; r[key].splice(j, 1); }, `remove from ${label.toLowerCase()}`); });
+      li.append(t, kind, up, down, del);
+      ul.append(li);
+    });
+    if (!list.length) ul.append(mk("li", "ed-help", "Nothing here yet."));
+    editorEl.append(ul);
+
+    // add box
+    const openBtn = mk("button", "", `＋ Add to ${label}`);
+    const box = mk("div", "ed-add");
+    box.hidden = !edOpenAdd.has(key);
+    openBtn.addEventListener("click", () => { box.hidden = !box.hidden; if (box.hidden) edOpenAdd.delete(key); else { edOpenAdd.add(key); ta.focus(); } });
+    const ta = mk("textarea"); ta.placeholder = "Paste YouTube videos or playlists, TikToks, or links to video files: one or many, one per line";
+    const folders = [...new Set(list.map(x => x.folder).filter(Boolean))];
+    const fRow = mk("div", "ed-row");
+    const fIn = mk("input"); fIn.placeholder = "Folder (optional)"; fIn.style.flex = "1";
+    const dl = mk("datalist"); dl.id = `ed-folders-${key}`; folders.forEach(f => { const o = mk("option"); o.value = f; dl.append(o); }); fIn.setAttribute("list", dl.id);
+    const addBtn = mk("button", "primary", "Add");
+    addBtn.addEventListener("click", async () => {
+      if (!ta.value.trim()) return ta.focus();
+      edStatus("Looking up titles…");
+      const { out, skipped } = await entriesFromText(ta.value, fIn.value.trim());
+      if (!out.length) { edStatus("Nothing to add: paste YouTube or TikTok links, or links ending in .mp4/.webm/.png…", "err"); return; }
+      if (await edit(r => { r[key].push(...out); }, `add ${out.length} to ${label.toLowerCase()}`)) {
+        ta.value = "";
+        edStatus(`✓ Added ${out.length}.` + (skipped.length ? ` Skipped ${skipped.length} that weren't links ShlawgTV can play.` : "") + " " + savedNote().replace("✓ ", ""), "ok");
+      }
+    });
+    fRow.append(fIn, dl, addBtn);
+    const upRow = mk("div", "ed-row");
+    const upLabel = mk("label", "", "…or upload files: ");
+    const fileIn = mk("input"); fileIn.type = "file"; fileIn.multiple = true; fileIn.accept = "video/*,image/*";
+    fileIn.addEventListener("change", async () => {
+      const files = [...fileIn.files];
+      fileIn.value = "";
+      if (!files.length) return;
+      const added = [];
+      for (const [n, f] of files.entries()) {
+        edStatus(`Uploading ${f.name} (${n + 1} of ${files.length})…`);
+        try {
+          const src = await uploadMedia(f);
+          const e = { title: f.name.replace(/\.[^.]+$/, ""), src };
+          if (fIn.value.trim()) e.folder = fIn.value.trim();
+          added.push(e);
+        } catch (err) { edStatus(`Couldn't upload ${f.name}: ${err.message}`, "err"); }
+      }
+      if (added.length) await edit(r => { r[key].push(...added); }, `upload ${added.length} to ${label.toLowerCase()}`);
+    });
+    upRow.append(upLabel, fileIn);
+    box.append(ta, fRow, upRow);
+    if (key === "commercials") {
+      const cRow = mk("div", "ed-row");
+      const cBig = mk("input"); cBig.placeholder = "Title card: big text"; cBig.style.flex = "1";
+      const cSmall = mk("input"); cSmall.placeholder = "small text"; cSmall.style.flex = "1";
+      const cSec = mk("input"); cSec.type = "number"; cSec.min = "2"; cSec.max = "30"; cSec.value = "6"; cSec.title = "Seconds on screen";
+      const cAdd = mk("button", "", "Add card");
+      cAdd.addEventListener("click", () => {
+        if (!cBig.value.trim()) return cBig.focus();
+        const card = { title: cBig.value.trim(), card: cBig.value.trim(), sub: cSmall.value.trim(), seconds: Math.max(2, Number(cSec.value) || 6) };
+        edit(r => { r.commercials.push(card); }, "add title card").then(ok => { if (ok) { cBig.value = ""; cSmall.value = ""; } });
+      });
+      cRow.append(cBig, cSmall, cSec, cAdd);
+      box.append(cRow);
+    }
+    editorEl.append(openBtn, box);
+  }
+
+  // new channel (only when the page shows the full channel list)
+  if (!params.get("config")) {
+    editorEl.append(mk("h3", "", "New channel"));
+    const ncRow = mk("div", "ed-row");
+    const ncIn = mk("input"); ncIn.placeholder = "Name, e.g. Cartoons"; ncIn.style.flex = "1";
+    const ncBtn = mk("button", "", "＋ Make channel");
+    ncBtn.addEventListener("click", () => { const v = ncIn.value.trim(); if (!v) return ncIn.focus(); newChannel(v); });
+    ncRow.append(ncIn, ncBtn);
+    editorEl.append(ncRow);
+  }
+
+  const st = mk("div", "ed-status " + edMsgCls, edMsg);
+  editorEl.append(st);
+}
+
+function setEditing(on) {
+  editing = on;
+  document.body.classList.toggle("editing", on);
+  editorEl.hidden = !on;
+  editBtn.classList.toggle("active", on);
+  edMsg = "";
+  if (on) loadEditor(); else editorEl.innerHTML = "";
+}
+editBtn.addEventListener("click", () => setEditing(!editing));
+
 // ---------- Channel logo ----------
 // A logo in the bottom-right corner during shows (not commercials).
 // Set it in channels.json for every channel, or in a channel file for just that one.
@@ -2961,6 +3347,7 @@ function switchChannel(index) {
       }
       channel = loaded;
       channelFile = ch.file;
+      if (editing) loadEditor();
       if (data.name) {
         setChannelName(data.name);
         if (!ch.name && chSelect.options[channelIndex]) chSelect.options[channelIndex].textContent = `${channelIndex + 1}. ${data.name}`;
@@ -2988,7 +3375,7 @@ function wantsAutoplay() {
   return channel && channel.autoplay === true;
 }
 
-function setupRemote() {
+function fillChannelSelect() {
   chSelect.innerHTML = "";
   channels.forEach((ch, i) => {
     const opt = document.createElement("option");
@@ -2998,6 +3385,10 @@ function setupRemote() {
   });
   const single = channels.length < 2;
   chUp.disabled = chDown.disabled = single;
+}
+
+function setupRemote() {
+  fillChannelSelect();
   remote.hidden = false;
   chSelect.addEventListener("change", () => switchChannel(Number(chSelect.value)));
   chUp.addEventListener("click", () => switchChannel(channelIndex + 1));

@@ -15,6 +15,10 @@
     {
       "name": "Pook TV",
       "file": "../channel.json"
+    },
+    {
+      "name": "Music Videos",
+      "file": "music-videos.json"
     }
   ],
   "github": {

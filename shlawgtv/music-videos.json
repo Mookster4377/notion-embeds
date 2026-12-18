@@ -1,0 +1,29 @@
+{
+  "name": "Music Videos",
+  "breaks": {
+    "ads": 1,
+    "everyMinutes": 0
+  },
+  "sponsorblock": [
+    "sponsor",
+    "selfpromo",
+    "interaction",
+    "music_offtopic"
+  ],
+  "shows": [],
+  "movies": [],
+  "commercials": [
+    {
+      "title": "ShlawgTV Music",
+      "card": "ShlawgTV Music",
+      "sub": "More music videos after this",
+      "seconds": 5
+    },
+    {
+      "title": "Stay tuned",
+      "card": "Stay tuned",
+      "sub": "The next video is coming up",
+      "seconds": 4
+    }
+  ]
+}
