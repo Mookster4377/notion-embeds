@@ -10,7 +10,12 @@
     "interaction",
     "music_offtopic"
   ],
-  "shows": [],
+  "shows": [
+    {
+      "title": "Music Videos",
+      "youtube": "https://www.youtube.com/playlist?list=PL9g16pCJKeYYOYk-ch5BVtwZw4Rps7WtA"
+    }
+  ],
   "movies": [],
   "commercials": [
     {
