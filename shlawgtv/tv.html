@@ -93,7 +93,7 @@
     margin: 14px 16px 6px; font-size: 12px; text-transform: uppercase;
     letter-spacing: .08em; color: var(--muted);
   }
-  /* a heading that opens and closes its list (Commercials) */
+  /* a heading that opens and closes its list (Shows, Commercials) */
   .section-toggle {
     display: flex; align-items: center; gap: 8px; width: calc(100% - 32px); background: none; border: 0;
     padding: 4px 0; font: inherit; font-size: 12px; text-align: left; cursor: pointer;
@@ -583,15 +583,15 @@ function renderSchedule() {
   guide.prepend(section);
 }
 
-// A section heading you can click to open or close its list (closed to start; remembered on this device).
-function collapsibleTitle(label, count, list, storeKey) {
+// A section heading you can click to open or close its list (remembered on this device).
+function collapsibleTitle(label, count, list, storeKey, startOpen = false) {
   const btn = document.createElement("button");
   btn.className = "section-title section-toggle";
   btn.innerHTML = `<span class="arrow">▶</span><span class="name"></span><span class="count"></span>`;
   btn.querySelector(".name").textContent = label;
   btn.querySelector(".count").textContent = count;
-  let open = false;
-  try { open = localStorage.getItem(storeKey) === "open"; } catch {}
+  let open = startOpen;
+  try { const v = localStorage.getItem(storeKey); if (v) open = v === "open"; } catch {}
   const set = v => {
     open = v;
     btn.setAttribute("aria-expanded", String(open));
@@ -614,7 +614,9 @@ function renderGuide() {
     title.className = "section-title";
     title.textContent = label;
     const list = document.createElement("ul");
-    if (key === "commercials") title = collapsibleTitle(label, entries.length, list, "shlawgTv.commercialsOpen");
+    // Shows start open, Commercials closed; each remembers what you left it as on this device
+    if (key === "commercials") title = collapsibleTitle(label, entries.length, list, "shlawgTv.commercialsOpen", false);
+    if (key === "shows") title = collapsibleTitle(label, entries.length, list, "shlawgTv.showsOpen", true);
     const { loose, folders } = groupByFolder(entries);
     loose.forEach(e => list.appendChild(entryButton(e)));
     // lots of folders (a whole Plex library, say): start them closed so the guide stays short
