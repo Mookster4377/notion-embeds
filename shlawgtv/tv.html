@@ -915,6 +915,10 @@ function setScreen(which) {
   if (which !== "youtube" && ytPlayer && ytPlayer.pauseVideo) { try { ytPlayer.pauseVideo(); } catch {} }
 }
 
+// YouTube's "privacy-enhanced mode": players come from youtube-nocookie.com, so YouTube doesn't store cookies
+// for people who only open the page (it may once a video actually plays). ?ytcookies=1 uses the normal player.
+const YT_HOST = params.get("ytcookies") === "1" ? "https://www.youtube.com" : "https://www.youtube-nocookie.com";
+
 function loadYouTubeApi() {
   if (!ytApiPromise) {
     ytApiPromise = new Promise((resolve, reject) => {
@@ -934,6 +938,7 @@ function getYtPlayer() {
   if (!ytPlayerPromise) {
     ytPlayerPromise = loadYouTubeApi().then(() => new Promise(resolve => {
       const p = new YT.Player("yt-player", {
+        host: YT_HOST,
         width: "100%", height: "100%",
         // fs: 0 hides YouTube's own full-screen button; Pook TV's keeps the logo on screen
         playerVars: { playsinline: 1, rel: 0, fs: 0, origin: location.origin },
@@ -982,6 +987,7 @@ function playlistFromPlayer(list) {
       holder.appendChild(target);
       document.body.appendChild(holder);
       const p = new YT.Player(target, {
+        host: YT_HOST,
         width: 200, height: 120,
         playerVars: { origin: location.origin },
         events: {
@@ -1558,6 +1564,7 @@ function getYtAdPlayer() {
   if (!ytAdPlayerPromise) {
     ytAdPlayerPromise = loadYouTubeApi().then(() => new Promise(resolve => {
       const p = new YT.Player("yt-ad-player", {
+        host: YT_HOST,
         width: "100%", height: "100%",
         playerVars: { playsinline: 1, rel: 0, fs: 0, controls: 0, disablekb: 1, iv_load_policy: 3, origin: location.origin },
         events: {
@@ -1930,6 +1937,7 @@ function getMusicYt() {
       holder.appendChild(target);
       document.body.appendChild(holder);
       const p = new YT.Player(target, {
+        host: YT_HOST,
         width: 200, height: 200,
         playerVars: { playsinline: 1, rel: 0, controls: 0, origin: location.origin },
         events: {
