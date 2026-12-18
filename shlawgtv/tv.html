@@ -1061,6 +1061,10 @@ async function saveSetting(name, value) {
         break;
       } catch (e) { if (!e.conflict || tries >= 2) throw e; }
     }
+    // read it back: only say it's saved once GitHub really has it
+    const check = await ghApi("GET", ghPath(CHANNEL_LIST_FILE));
+    const now = check && JSON.parse(unb64Text(check.content));
+    if (!now || (value ? now[name] !== value : name in now)) throw new Error("GitHub didn't keep the change. Try again.");
   } else throw new Error("no-saving");
   if (channelsCfg) { if (value) channelsCfg[name] = value; else delete channelsCfg[name]; }
 }
