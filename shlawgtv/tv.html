@@ -197,14 +197,6 @@
   .card[hidden] { display: none; }
   .card-title { font-size: clamp(26px, 6vw, 64px); font-weight: 800; margin-bottom: 10px; color: #fff; }
   .card-sub { font-size: clamp(15px, 2.4vw, 26px); color: var(--muted); }
-  /* the browser started it muted (e.g. inside a Notion page): one tap turns the sound on */
-  .sound-btn {
-    /* below YouTube's title, which is a link: a near miss there would open youtube.com */
-    position: absolute; top: min(84px, 30%); left: 50%; transform: translateX(-50%); z-index: 3;
-    background: var(--accent); color: #fff; border: 0; border-radius: 999px; font: inherit; font-weight: 700;
-    padding: 8px 18px; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.5); white-space: nowrap;
-  }
-  .sound-btn[hidden] { display: none; }
   /* ?guide=0 or the Guide button: the screen gets the whole width (handy in a Notion embed) */
   body.no-guide { grid-template-columns: 1fr; }
   body.no-guide aside { display: none; }
@@ -356,7 +348,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <img class="logo-bug" id="logo-bug" alt="" hidden>
     <div class="screen-msg" id="screen-msg"><span id="screen-text">Pick something from the guide to start watching.</span></div>
-    <button class="sound-btn" id="sound-btn" hidden>🔊 Turn sound on</button>
   </div>
   <div class="break-bar" id="break-bar" hidden>
     <div class="bb-track" id="bb-track"><div class="bb-fill" id="bb-fill"></div></div>
@@ -1665,8 +1656,7 @@ function stopStill() {
 // ---------- Sound ----------
 // Browsers only autoplay without sound until you tap the page, and inside an embed (a Notion page)
 // YouTube may want a tap on the YouTube video itself. So things start muted when they have to,
-// with a "Turn sound on" button, and sound comes on at your first tap or key press.
-const soundBtn = document.getElementById("sound-btn");
+// and sound comes on at your first tap or key press. (No on-screen button for it, on purpose.)
 let forcedMute = false;   // the browser wouldn't allow sound yet
 let userMuted = false;    // you pressed M
 let ytLocked = false;     // YouTube refused sound until its own video is tapped
@@ -1683,10 +1673,6 @@ function applySound() {
   player.muted = isMuted();
   if (ytAd && ytAdPlayer) { try { if (isMuted() || ytLocked) ytAdPlayer.mute(); else ytAdPlayer.unMute(); } catch {} }
   applyMusicMute();
-  const ytNeedsTap = ytLocked && !userMuted && ytOnScreen();
-  soundBtn.hidden = !(forcedMute || ytNeedsTap);
-  // The button always takes the click itself: YouTube's title link is right underneath it.
-  soundBtn.textContent = "🔊 Turn sound on";
   if (ytOnScreen()) {
     try {
       if (isMuted() || ytLocked) ytPlayer.mute();
@@ -1722,11 +1708,11 @@ function toggleMute() {
   applySound();
   showToast(userMuted ? "Sound off (M)" : "Sound on");
 }
-soundBtn.addEventListener("click", () => { gestured = true; soundOn(); if (ytLocked) ytTrySound(); });
-document.addEventListener("pointerdown", e => {
+// YouTube refused sound earlier: any click on the page is a chance to ask again.
+document.addEventListener("click", () => { if (ytLocked) ytTrySound(); }, true);
+document.addEventListener("pointerdown", () => {
   gestured = true;
-  // the button waits for the full click: hiding it on press would let the release land on YouTube
-  if (e.target !== soundBtn) soundOn();
+  soundOn();
 }, true);
 document.addEventListener("keydown", e => {
   if (e.key === "m" || e.key === "M") return; // M toggles on its own
