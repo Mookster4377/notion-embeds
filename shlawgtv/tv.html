@@ -110,7 +110,7 @@
   }
   .entry:hover { background: var(--hover); }
   .entry.playing { color: var(--accent); font-weight: 600; }
-  /* commercials: a checkbox turns each one on or off */
+  /* shows, movies and commercials: a checkbox turns each one on or off */
   .ad-check { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
   .ad-row { display: flex; align-items: center; padding-left: 16px; }
   .ad-row .entry { flex: 1; min-width: 0; padding-left: 10px; }
@@ -126,9 +126,10 @@
   .folder-header[aria-expanded="true"] .arrow { transform: rotate(90deg); }
   .folder-header .count { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 13px; }
   .folder-items .entry { padding-left: 36px; }
+  .folder-items .ad-row .entry { padding-left: 10px; }
   .folder-items[hidden] { display: none; }
-  .yt-row { display: flex; align-items: center; gap: 12px; padding: 2px 16px 6px 36px; }
-  .folder-items .yt-row { padding-left: 54px; }
+  .yt-row { display: flex; align-items: center; gap: 12px; padding: 2px 16px 6px 42px; }
+  .folder-items .yt-row { padding-left: 62px; }
   .yt-toggle {
     display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0;
     color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; text-align: left;
@@ -149,8 +150,8 @@
   .yt-videos .entry.yt-video:hover { color: var(--text); }
   .yt-videos .entry.yt-video.playing { color: var(--accent); font-weight: 600; }
   .yt-loading { padding: 4px 16px 4px 54px; font-size: 13px; color: var(--muted); }
-  .yt-note { padding: 2px 16px 8px 36px; font-size: 12px; color: var(--muted); }
-  .folder-items .yt-note { padding-left: 54px; }
+  .yt-note { padding: 2px 16px 8px 42px; font-size: 12px; color: var(--muted); }
+  .folder-items .yt-note { padding-left: 62px; }
   .yt-note .yt-shuffle { margin-top: 4px; }
   .yt-key-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
   .yt-key-form[hidden] { display: none; }
@@ -470,12 +471,10 @@ function entryButton(entry) {
   });
   playlist.push({ entry, btn });
   btn.addEventListener("click", () => playOnDemand(entry));
-  if (isCommercial(entry)) {
-    const row = document.createElement("div");
-    row.className = "ad-row";
-    row.append(adCheckbox(entry), btn);
-    li.appendChild(row);
-  } else li.appendChild(btn);
+  const row = document.createElement("div");
+  row.className = "ad-row";
+  row.append(onOffCheckbox(isCommercial(entry) ? "ads" : "shows", entry), btn);
+  li.appendChild(row);
   if (S.isYouTube(entry)) addPlaylistVideoList(entry, li);
   return li;
 }
@@ -654,8 +653,8 @@ function renderGuide() {
     title.textContent = label;
     const list = document.createElement("ul");
     // Shows start open, Commercials closed; each remembers what you left it as on this device
-    if (key === "commercials") title = collapsibleTitle(label, entries.length, list, "shlawgTv.commercialsOpen", false), title.classList.add("ads-title");
-    if (key === "shows") title = collapsibleTitle(label, entries.length, list, "shlawgTv.showsOpen", true);
+    if (key === "commercials") title = collapsibleTitle(label, entries.length, list, "shlawgTv.commercialsOpen", false), title.dataset.onOff = "ads";
+    if (key === "shows") title = collapsibleTitle(label, entries.length, list, "shlawgTv.showsOpen", true), title.dataset.onOff = "shows";
     const { loose, folders } = groupByFolder(entries);
     loose.forEach(e => list.appendChild(entryButton(e)));
     // lots of folders (a whole Plex library, say): start them closed so the guide stays short
@@ -665,7 +664,7 @@ function renderGuide() {
     }
     guide.append(title, list);
   }
-  updateAdChecks();
+  updateOnOff();
   renderSchedule();
   if (!playlist.length && !hasSchedule()) guide.innerHTML = `<p class="empty">No videos on this channel yet. Press ✎ Edit to add some.</p>`;
   renderPlexNotes();
@@ -768,12 +767,14 @@ function hasBreaks() { return !!S.parseBreaks(channel && channel.breaks); }
 function hasSchedule() { return !!(channel && Array.isArray(channel.schedule) && channel.schedule.length); }
 function isCommercial(entry) { return (channel.commercials || []).includes(entry); }
 
-// ---------- Turning commercials on and off ----------
-// The checkbox next to a commercial. Off is saved in the channel file ("off": true), so it counts on every
+// ---------- Turning shows and commercials on and off ----------
+// The checkbox next to a show, movie or commercial. Off is saved in the channel file ("off": true), so it counts on every
 // screen. Where this device can't save (the website without a GitHub key) it's remembered on this device only.
-const ADS_OFF_KEY = "shlawgTv.adsOff"; // { channel file: { commercial: { off, saved? } } }
-const adSaves = new Map();             // channel file -> Map(commercial -> off) still to be saved
+const ADS_OFF_KEY = "shlawgTv.adsOff"; // { channel file: { item: { off, saved? } } }
+const adSaves = new Map();             // channel file -> Map(item -> off) still to be saved
 let adSaveTimer = null;
+const ON_OFF_SECTIONS = { ads: ["commercials"], shows: ["shows", "movies"] };
+function itemsOf(kind, ch) { return ON_OFF_SECTIONS[kind].flatMap(k => (ch && Array.isArray(ch[k]) ? ch[k] : [])); }
 
 function adKey(e, file) {
   if (!e || typeof e !== "object") return "";
@@ -791,41 +792,48 @@ function setAdChoice(file, key, value) {
   if (!Object.keys(mine).length) delete all[file];
   try { localStorage.setItem(ADS_OFF_KEY, JSON.stringify(all)); } catch {}
 }
-function isAdOff(entry) {
-  const file = chFile(), key = adKey(entry, file);
+// the same video can be a show and a commercial: those are switched separately
+function onOffKey(kind, entry, file) { return (kind === "shows" ? "show|" : "") + adKey(entry, file); }
+function isOff(kind, entry) {
+  const file = chFile(), key = onOffKey(kind, entry, file);
   const waiting = adSaves.get(file);
   if (waiting && waiting.has(key)) return waiting.get(key);
   const c = (adChoices()[file] || {})[key];
   // once saved, the channel file decides (after a while: the website takes a few minutes to show a change)
   if (c && !(c.saved && Date.now() - c.saved > 15 * 60000)) return c.off;
-  return ((channel && channel.commercials) || []).some(e => e && e.off === true && adKey(e, file) === key);
+  return itemsOf(kind, channel).some(e => e && e.off === true && onOffKey(kind, e, file) === key);
 }
-function adsOn() { return ((channel && channel.commercials) || []).filter(e => !isAdOff(e)); }
+function isAdOff(entry) { return isOff("ads", entry); }
+function isShowOff(entry) { return isOff("shows", entry); }
+function adsOn() { return itemsOf("ads", channel).filter(e => !isAdOff(e)); }
 
-function adCheckbox(entry) {
+function onOffCheckbox(kind, entry) {
   const cb = document.createElement("input");
   cb.type = "checkbox";
   cb.className = "ad-check";
-  cb.adEntry = entry;
-  cb.title = "Play this commercial in breaks";
-  cb.setAttribute("aria-label", `Play "${entryLabel(entry)}" in commercial breaks`);
-  cb.checked = !isAdOff(entry);
-  cb.addEventListener("change", () => setAdOff(entry, !cb.checked));
+  cb.onOff = { kind, entry };
+  cb.title = kind === "ads" ? "Play this commercial in breaks" : "Play this when its turn comes";
+  cb.setAttribute("aria-label", `Play "${entryLabel(entry)}"` + (kind === "ads" ? " in commercial breaks" : ""));
+  cb.checked = !isOff(kind, entry);
+  cb.addEventListener("change", () => setOff(kind, entry, !cb.checked));
   return cb;
 }
-function updateAdChecks() {
+function updateOnOff() {
   for (const cb of document.querySelectorAll(".ad-check")) {
-    const off = isAdOff(cb.adEntry);
+    const off = isOff(cb.onOff.kind, cb.onOff.entry);
     cb.checked = !off;
     const row = cb.closest(".ad-row");
     if (row) row.classList.toggle("off", off);
   }
-  const count = guide.querySelector(".ads-title .count");
-  const total = ((channel && channel.commercials) || []).length, on = adsOn().length;
-  if (count) count.textContent = on === total ? total : `${on} of ${total} on`;
+  for (const title of guide.querySelectorAll("[data-on-off]")) {
+    const kind = title.dataset.onOff;
+    const list = ((channel && channel[kind === "ads" ? "commercials" : "shows"]) || []);
+    const on = list.filter(e => !isOff(kind, e)).length;
+    title.querySelector(".count").textContent = on === list.length ? on : `${on} of ${list.length} on`;
+  }
 }
-function setAdOff(entry, off) {
-  const file = chFile(), key = adKey(entry, file);
+function setOff(kind, entry, off) {
+  const file = chFile(), key = onOffKey(kind, entry, file);
   liveCache = null; // live TV uses the new list the next time it tunes in
   setAdChoice(file, key, { off });
   if (canSave() && !entry.plexKey) {
@@ -834,7 +842,8 @@ function setAdOff(entry, off) {
     clearTimeout(adSaveTimer);
     adSaveTimer = setTimeout(saveAds, 900); // several quick clicks become one save
   } else showToast(`${off ? "Off" : "On"}, on this device only.` + (canSave() ? "" : " To change every screen, add your key under ✎ Edit."), 5000);
-  updateAdChecks();
+  updateOnOff();
+  if (mode === "ondemand" && !yt?.inAd) updateUpNext();
 }
 async function saveAds() {
   if (edBusy) { adSaveTimer = setTimeout(saveAds, 500); return; }
@@ -847,36 +856,47 @@ async function saveAds() {
     try {
       const raw = await readRaw(file);
       const found = new Set();
-      for (const e of raw.commercials || []) {
-        const key = adKey(e, file);
-        if (!changes.has(key)) continue;
-        found.add(key);
-        if (changes.get(key)) e.off = true; else delete e.off;
-      }
-      if (!found.size) throw new Error("that commercial isn't in the channel file any more");
-      await writeRaw(file, raw, "ShlawgTV: turn commercials on or off");
+      const apply = ch => {
+        for (const kind in ON_OFF_SECTIONS) for (const e of itemsOf(kind, ch)) {
+          const key = onOffKey(kind, e, file);
+          if (!changes.has(key)) continue;
+          found.add(key);
+          if (changes.get(key)) e.off = true; else delete e.off;
+        }
+      };
+      apply(raw);
+      if (!found.size) throw new Error("that isn't in the channel file any more");
+      await writeRaw(file, raw, "ShlawgTV: turn shows or commercials on or off");
       for (const key of found) {
         const now = (adChoices()[file] || {})[key];
         if (now && now.off === changes.get(key)) setAdChoice(file, key, { off: now.off, saved: Date.now() });
       }
       if (file === chFile()) {
-        for (const e of (channel && channel.commercials) || []) {
-          const key = adKey(e, file);
-          if (found.has(key)) { if (changes.get(key)) e.off = true; else delete e.off; }
-        }
+        apply(channel);
         if (edRaw) edRaw = raw;
       }
     } catch (err) { error = err.message; }
   }
   edBusy = false;
-  updateAdChecks();
+  updateOnOff();
   if (editing) renderEditor();
   showToast(error ? `Couldn't save for every screen (${error}). It's changed on this device only.` : savedNote(), error ? 7000 : 3000);
 }
 
+let playingShow = null;    // the show or movie that started last
 function playSegment(index, delta = 0) {
   const seg = timeline && timeline.segments[index];
   if (!seg) return onTimelineEnd();
+  // Shows that are off stay in the list but are passed over, along with the break before them.
+  // One you're already watching plays to its end.
+  if (index > 0 && mode === "ondemand") {
+    const segs = timeline.segments;
+    if (seg.kind !== "ad" || (hasBreaks() && !isCommercial(playingShow))) {
+      const next = segs.findIndex((s, i) => i >= index && s.kind !== "ad" && (s.entry === playingShow || !isShowOff(s.entry)));
+      if (next < 0) return onTimelineEnd();
+      if (seg.kind !== "ad" && next !== index) return playSegment(next);
+    }
+  }
   // A commercial that was turned off after this list was made: play one that's on instead, or skip it.
   // (index 0 is something you picked yourself; live TV keeps its timing and changes at the next tune-in)
   if (seg.kind === "ad" && !seg.role && index > 0 && mode === "ondemand" && isAdOff(seg.entry)) {
@@ -886,6 +906,7 @@ function playSegment(index, delta = 0) {
     return playSegment(index, delta);
   }
   segIndex = index;
+  if (seg.kind !== "ad") playingShow = seg.entry;
   if (tt) stopTikTok();
   if (seg.kind === "tiktok") { if (yt) stopYouTube(); return playTikTokSegment(seg, session); }
   if (seg.kind === "youtube") return playYouTubeSegment(seg, session);
@@ -917,7 +938,7 @@ function nextProgramAfter(index) {
   const segs = timeline ? timeline.segments : [];
   const cur = segs[index];
   for (let i = index + 1; i < segs.length; i++) {
-    if (segs[i].kind !== "ad" && segs[i].entry !== cur.entry) return segs[i].entry;
+    if (segs[i].kind !== "ad" && segs[i].entry !== cur.entry && !isShowOff(segs[i].entry)) return segs[i].entry;
   }
   return null;
 }
@@ -1937,7 +1958,7 @@ function back() {
   if (!timeline || segIndex < 0) return;
   const segs = timeline.segments;
   const startOf = i => { while (i > 0 && segs[i - 1].kind !== "ad" && segs[i - 1].entry === segs[i].entry) i--; return i; };
-  const prevProgram = i => { i--; while (i >= 0 && segs[i].kind === "ad") i--; return i >= 0 ? startOf(i) : -1; };
+  const prevProgram = i => { i--; while (i >= 0 && (segs[i].kind === "ad" || (segs[i].entry !== playingShow && isShowOff(segs[i].entry)))) i--; return i >= 0 ? startOf(i) : -1; };
   const cur = segs[segIndex];
   if (cur.kind === "ad") { const p = prevProgram(segIndex); return playSegment(p >= 0 ? p : 0); }
   const start = startOf(segIndex);
@@ -3022,7 +3043,7 @@ function renderEditor() {
       up.addEventListener("click", () => move(-1));
       down.addEventListener("click", () => move(1));
       del.addEventListener("click", () => { if (confirm(`Remove "${t.value}" from ${label}?`)) edit(r => { const j = findEntry(r[key], e, i); if (!r[key][j]) return false; r[key].splice(j, 1); }, `remove from ${label.toLowerCase()}`); });
-      if (key === "commercials" && !e.plex) li.append(adCheckbox(e));
+      if (!e.plex) li.append(onOffCheckbox(key === "commercials" ? "ads" : "shows", e));
       li.append(t, kind, up, down, del);
       ul.append(li);
     });
@@ -3335,14 +3356,15 @@ async function goLive() {
   if (!liveCache || liveCache.key !== key) {
     if (!timeline) showMessage("Tuning in…");
     const rand = S.seededRandom(key);
-    const all = S.resolveSlotItems(cur.slot, channel, rand);
+    const listed = S.resolveSlotItems(cur.slot, channel, rand);
+    const all = listed.filter(e => !isShowOff(e));
     // YouTube can't join partway through on a schedule, so live mode leaves it out.
     const items = all.filter(e => !S.isOnline(e));
     const tl = await S.buildTimeline({
       items, ads: adsOn().filter(e => !S.isYouTube(e)), breaks: S.parseBreaks(channel.breaks), rand, getDuration,
     });
     if (my !== session) return;
-    liveCache = { key, tl, youtubeSkipped: all.length - items.length };
+    liveCache = { key, tl, youtubeSkipped: all.length - items.length, turnedOff: listed.length > 0 && !all.length };
   }
   liveSlot = cur;
   timeline = liveCache.tl;
@@ -3360,7 +3382,8 @@ function offAir() {
   const nothing = cur && liveCache && liveCache.tl.segments.length === 0;
   const next = cur && cur.next ? `Up next at ${fmtTime(cur.end)}: ${slotLabel(cur.next)}` : "";
   let text = "Off air.";
-  if (nothing && liveCache.youtubeSkipped) text = `"${slotLabel(cur.slot)}" is on YouTube or TikTok, which don't play in live mode yet. Turn live off and pick it from the guide.`;
+  if (nothing && liveCache.turnedOff) text = `"${slotLabel(cur.slot)}" is turned off. Tick its checkbox in the guide to bring it back.`;
+  else if (nothing && liveCache.youtubeSkipped) text = `"${slotLabel(cur.slot)}" is on YouTube or TikTok, which don't play in live mode yet. Turn live off and pick it from the guide.`;
   else if (nothing) text = `Nothing to play for "${slotLabel(cur.slot)}". Check that its video files exist.`;
   else if (!cur) text = "Off air. Nothing is scheduled yet.";
   showMessage(next ? `${text}\n${next}` : text);
@@ -3512,7 +3535,8 @@ function switchChannel(index) {
       if (hasSchedule() && liveOn && channel.live !== false) goLive();
       else if (wantsAutoplay()) {
         // Start the first show by itself, like a TV that's already on.
-        const first = playlist.find(p => !isCommercial(p.entry)) || playlist[0];
+        const first = playlist.find(p => !isCommercial(p.entry) && !isShowOff(p.entry)) ||
+          (itemsOf("shows", channel).length ? null : playlist[0]);
         if (first) playOnDemand(first.entry);
       }
     })
