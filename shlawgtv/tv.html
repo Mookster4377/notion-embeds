@@ -253,6 +253,13 @@
   .ed-item button { padding: 1px 6px; font-size: 12px; }
   .ed-add { margin-top: 8px; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; }
   .ed-add[hidden] { display: none; }
+  .ed-quick { border-style: solid; }
+  .ed-extra { padding-left: 24px; }
+  .add-videos {
+    display: block; width: calc(100% - 32px); margin: 4px 16px 8px; padding: 7px 12px; cursor: pointer; font: inherit;
+    background: none; color: var(--accent); border: 1px dashed var(--line); border-radius: 8px;
+  }
+  .add-videos:hover { border-color: var(--accent); }
   .ed-status { position: sticky; bottom: 0; margin-top: 14px; padding: 6px 8px; border-radius: 6px; background: var(--bg); font-size: 13px; color: var(--muted); }
   .ed-status:empty { display: none; }
   .ed-status.err { color: #ff8a80; }
@@ -686,7 +693,14 @@ function renderGuide() {
   }
   updateOnOff();
   renderSchedule();
-  if (!playlist.length && !hasSchedule()) guide.innerHTML = `<p class="empty">No videos on this channel yet. Press ✎ Edit to add some.</p>`;
+  if (!playlist.length && !hasSchedule()) guide.innerHTML = `<p class="empty">No videos on this channel yet. Press ＋ Add videos to add some.</p>`;
+  if (musicBackend) {
+    const add = document.createElement("button");
+    add.className = "add-videos";
+    add.textContent = "＋ Add videos";
+    add.addEventListener("click", () => { edFocusAdd = true; setEditing(true); });
+    guide.prepend(add);
+  }
   renderPlexNotes();
 }
 
@@ -3005,6 +3019,7 @@ const editorEl = document.getElementById("editor");
 const ED_SECTIONS = [["shows", "Shows"], ["movies", "Movies"], ["commercials", "Commercials"]];
 const MEDIA_EXT = /\.(mp4|m4v|webm|mov|png|jpe?g|gif|webp)$/i;
 let editing = false, edRaw = null, edBusy = false, edMsg = "", edMsgCls = "", edLoadError = "";
+let edFocusAdd = false, edAddTo = "shows", edAddText = "";
 const edOpenAdd = new Set();   // which "＋ Add" boxes are open
 
 function chFile() { return channels[channelIndex] && channels[channelIndex].file; }
@@ -3118,7 +3133,10 @@ async function entriesFromText(text, folder) {
         } catch {}
       }
       e.title = title || (yt.list ? "YouTube playlist" : "YouTube video");
-    } else if (tt && tt.id) e = { title: "TikTok video", tiktok: raw };
+    } else if (tt && tt.id) {
+      const by = /@([^/?#]+)/.exec(raw);
+      e = { title: by ? `TikTok by @${by[1]}` : "TikTok video", tiktok: raw.split("?")[0] };
+    }
     else if (/^https?:\/\//i.test(raw) && MEDIA_EXT.test(raw.split(/[?#]/)[0])) e = { title: decodeURIComponent(raw.split(/[?#]/)[0].split("/").pop()), src: raw };
     if (e) { if (folder) e.folder = folder; out.push(e); } else skipped.push(raw);
   }
@@ -3178,6 +3196,84 @@ async function loadEditor() {
   renderEditor();
 }
 
+// The "Add videos" box at the top of the editor: paste links, choose where they go, press Add.
+// Besides Shows, Movies and Commercials they can go inside a YouTube playlist (its "extras").
+function renderQuickAdd(raw) {
+  const playlists = raw.shows.filter(e => { const y = e && e.youtube && S.parseYouTube(e.youtube); return y && y.list; });
+  editorEl.append(mk("h3", "", "Add videos"));
+  const box = mk("div", "ed-add ed-quick");
+  const ta = mk("textarea"); ta.placeholder = "Paste links here, one per line: YouTube videos or playlists, TikToks, or video files";
+  ta.setAttribute("aria-label", "Links to add");
+  ta.value = edAddText;
+  ta.addEventListener("input", () => { edAddText = ta.value; });
+  const to = mk("select"); to.setAttribute("aria-label", "Where to add them"); to.style.flex = "1"; to.style.minWidth = "0";
+  const option = (value, text) => { const o = mk("option", "", text); o.value = value; to.append(o); };
+  option("shows", "Shows");
+  playlists.forEach(e => option("in:" + e.youtube, `${e.title || "YouTube playlist"} (the playlist)`));
+  option("movies", "Movies");
+  option("commercials", "Commercials");
+  to.value = edAddTo;
+  if (!to.value) to.value = edAddTo = "shows";
+  const files = mk("input"); files.type = "file"; files.multiple = true; files.accept = "video/*,image/*";
+  const fileRow = mk("div", "ed-row"); fileRow.append(mk("label", "", "…or upload files: "), files);
+  const showFiles = () => { fileRow.hidden = to.value.startsWith("in:"); fileRow.style.display = fileRow.hidden ? "none" : ""; };
+  showFiles();
+  to.addEventListener("change", () => { edAddTo = to.value; showFiles(); });
+  const add = mk("button", "primary", "Add");
+  add.addEventListener("click", async () => {
+    if (!ta.value.trim()) return ta.focus();
+    if (edBusy) return;
+    add.disabled = true;
+    edStatus("Looking up titles…");
+    const target = to.value, name = to.selectedOptions[0].textContent;
+    const { out, skipped } = await entriesFromText(ta.value, "");
+    const inside = target.startsWith("in:");
+    const good = inside ? out.filter(e => S.adYouTubeId(e) || S.adTikTokId(e)) : out;
+    if (inside) skipped.push(...out.filter(e => !good.includes(e)).map(e => e.youtube || e.src));
+    const short = skipped.some(u => (S.parseTikTok(u) || {}).short);
+    const why = !skipped.length ? "" : ` Skipped ${skipped.length}: ` + (short
+      ? "short TikTok links don't work here. Open the link in a browser and copy the full address."
+      : inside ? "only single YouTube videos and TikToks can go inside a playlist." : "not links ShlawgTV can play.");
+    add.disabled = false;
+    if (!good.length) return edStatus("Nothing added." + why, "err");
+    let added = 0;
+    const ok = await edit(r => {
+      let list = r[target];
+      if (inside) {
+        const show = r.shows.find(e => e && e.youtube === target.slice(3));
+        if (!show) return false;
+        list = show.extras = Array.isArray(show.extras) ? show.extras : [];
+      }
+      const idOf = e => adKey(e, chFile());
+      const have = new Set(list.map(idOf));
+      for (const e of good) if (!have.has(idOf(e))) { have.add(idOf(e)); list.push(e); added++; }
+      if (!added) throw new Error("already there, nothing new to add");
+    }, `add videos to ${name}`);
+    if (!ok) return;
+    edAddText = "";
+    renderEditor();
+    const dup = good.length - added;
+    edStatus(`✓ Added ${added} to ${name}.` + (dup ? ` ${dup} already there.` : "") + why + " " + savedNote().replace("✓ ", ""), "ok");
+  });
+  files.addEventListener("change", async () => {
+    const picked = [...files.files], target = to.value;
+    files.value = "";
+    const added = [];
+    let failed = "";
+    for (const [n, f] of picked.entries()) {
+      edStatus(`Uploading ${f.name} (${n + 1} of ${picked.length})…`);
+      try { added.push({ title: f.name.replace(/\.[^.]+$/, ""), src: await uploadMedia(f) }); }
+      catch (err) { failed = `Couldn't upload ${f.name}: ${err.message}`; edStatus(failed, "err"); }
+    }
+    if (added.length && await edit(r => { r[target].push(...added); }, `upload ${added.length} to ${target}`) && failed) edStatus(failed, "err");
+  });
+  const row = mk("div", "ed-row");
+  row.append(mk("label", "", "Add to"), to, add);
+  box.append(ta, row, fileRow);
+  editorEl.append(box);
+  if (edFocusAdd) { edFocusAdd = false; ta.focus(); }
+}
+
 function renderEditor() {
   if (!editing) return;
   editorEl.innerHTML = "";
@@ -3208,6 +3304,8 @@ function renderEditor() {
   if (edLoadError) { editorEl.append(mk("p", "", "Couldn't open this channel's file: " + edLoadError)); return; }
   if (!edRaw) { editorEl.append(mk("p", "", "Opening the channel file…")); return; }
   const raw = edRaw;
+
+  renderQuickAdd(raw);
 
   // channel name
   editorEl.append(mk("h3", "", "Channel"));
@@ -3257,6 +3355,16 @@ function renderEditor() {
       if (!e.plex) li.append(onOffCheckbox(key === "commercials" ? "ads" : "shows", e));
       li.append(t, kind, up, down, del);
       ul.append(li);
+      (Array.isArray(e.extras) ? e.extras : []).forEach((x, n) => {
+        const row = mk("li", "ed-item ed-extra");
+        const xt = mk("input"); xt.value = x.title || x.youtube || x.tiktok || ""; xt.title = x.youtube || x.tiktok || "";
+        const change = (fn, msg) => edit(r => { const show = r[key][findEntry(r[key], e, i)]; const k = show && Array.isArray(show.extras) ? findEntry(show.extras, x, n) : -1; if (k < 0 || !show.extras[k]) return false; fn(show, k); }, msg);
+        xt.addEventListener("change", () => { const v = xt.value.trim(); change((show, k) => { show.extras[k].title = v; }, "rename a playlist's extra video"); });
+        const xd = mk("button", "", "✕"); xd.title = "Remove from this playlist";
+        xd.addEventListener("click", () => { if (confirm(`Remove "${xt.value}" from ${t.value}?`)) change((show, k) => { show.extras.splice(k, 1); if (!show.extras.length) delete show.extras; }, "remove a playlist's extra video"); });
+        row.append(xt, mk("span", "ed-kind", "added · " + entryKind(x)), xd);
+        ul.append(row);
+      });
     });
     if (!list.length) ul.append(mk("li", "ed-help", "Nothing here yet."));
     editorEl.append(ul);
