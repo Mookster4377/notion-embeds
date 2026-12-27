@@ -19,6 +19,10 @@
     {
       "name": "Music Videos",
       "file": "music-videos.json"
+    },
+    {
+      "name": "Action Adventure",
+      "file": "action-adventure.json"
     }
   ],
   "github": {
