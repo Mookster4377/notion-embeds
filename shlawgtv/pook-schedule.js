@@ -203,7 +203,7 @@
     if (!pookStyle) return c;
     if (!c.breaks) {
       const ads = c.adsPerBreak != null ? Number(c.adsPerBreak) : 2;
-      c.breaks = { ads, everyMinutes: Number(c.breakEveryMinutes) || 0 };
+      c.breaks = { ads, everyMinutes: Number(c.breakEveryMinutes) || 0, minSeconds: c.breakMinSeconds };
     }
     if (c.logo && typeof c.logo === "object" && !("every" in c.logo)) {
       if (!c.logo.image) delete c.logo; // Pook TV's built-in logo: use the default logo instead
@@ -257,7 +257,18 @@
     const ads = Math.max(0, Math.floor(Number(b.ads) || 0));
     if (!ads) return null;
     const everyMinutes = Math.max(0, Number(b.everyMinutes) || 0);
-    return { ads, everyMinutes, bumpers: parseBumpers(b.bumpers) };
+    // a break lasts at least this long: more commercials play until it does (0 = just `ads` of them)
+    const min = b.minSeconds == null ? 60 : Number(b.minSeconds);
+    const minSeconds = min > 0 ? Math.min(600, min) : 0;
+    return { ads, everyMinutes, minSeconds, bumpers: parseBumpers(b.bumpers) };
+  }
+
+  // One commercial as a timeline segment. YouTube and TikTok lengths aren't known in advance.
+  function adSegment(entry, duration) {
+    if (isYouTube(entry)) return { kind: "ad", entry, youtube: parseYouTube(entry.youtube), from: 0, to: 0, length: 0 };
+    if (isTikTok(entry)) return { kind: "ad", entry, tiktok: adTikTokId(entry), from: 0, to: 0, length: 0 };
+    const to = isStill(entry) ? stillSeconds(entry) : duration;
+    return { kind: "ad", entry, src: entry.src, from: 0, to, length: to, still: isStill(entry) };
   }
 
   // Turn a list of videos into a timeline of segments, adding commercial breaks
@@ -265,7 +276,7 @@
   // getDuration(src) must return a Promise of seconds, or null if the file can't load.
   // YouTube entries become a single "youtube" segment (their length isn't known in advance);
   // commercial breaks between YouTube videos are handled by the player.
-  async function buildTimeline({ items, ads = [], breaks = null, rand = Math.random, getDuration }) {
+  async function buildTimeline({ items, ads = [], breaks = null, rand = Math.random, getDuration, fillBreaks = false }) {
     // commercials: video files, pictures, title cards or single YouTube videos and TikToks (not playlists)
     ads = ads.filter(e => (isYouTube(e) ? !!adYouTubeId(e) : !isTikTok(e) || !!adTikTokId(e)));
     const bump = breaks && breaks.bumpers;
@@ -298,15 +309,26 @@
     function addBreak() {
       if (!adPool.length) return;
       addBumper(pickFirst(), "first");
+      const played = new Set();
+      let seconds = 0;
       for (let i = 0; i < breaks.ads; i++) {
         let pick = adPool[Math.floor(rand() * adPool.length)];
         for (let tries = 0; pick === lastAd && adPool.length > 1 && tries < 6; tries++) {
           pick = adPool[Math.floor(rand() * adPool.length)];
         }
         lastAd = pick;
-        if (isYouTube(pick)) segments.push({ kind: "ad", entry: pick, youtube: parseYouTube(pick.youtube), from: 0, to: 0 });
-        else if (isTikTok(pick)) segments.push({ kind: "ad", entry: pick, tiktok: adTikTokId(pick), from: 0, to: 0 });
-        else segments.push({ kind: "ad", entry: pick, src: pick.src, from: 0, to: durOf(pick), still: isStill(pick) });
+        segments.push(adSegment(pick, durOf(pick)));
+        played.add(pick);
+        seconds += isOnline(pick) ? 0 : durOf(pick);
+      }
+      // Live TV needs the whole break in advance; otherwise the player adds commercials as it goes.
+      while (fillBreaks && seconds < breaks.minSeconds) {
+        const left = adPool.filter(e => !played.has(e) && !isOnline(e));
+        if (!left.length) break;
+        const pick = lastAd = left[Math.floor(rand() * left.length)];
+        segments.push(adSegment(pick, durOf(pick)));
+        played.add(pick);
+        seconds += durOf(pick);
       }
       addBumper(pickLast(), "last");
     }
@@ -362,7 +384,7 @@
   }
 
   const api = { parseTime, parseDays, findCurrentSlot, todaysSlots, resolveSlotItems,
-    parseBreaks, parseBumpers, makePicker, buildTimeline, locate, seededRandom, shuffle,
+    parseBreaks, adSegment, parseBumpers, makePicker, buildTimeline, locate, seededRandom, shuffle,
     parseYouTube, isYouTube, parseTikTok, isTikTok, isOnline,
     isCard, isImage, isStill, stillSeconds, adaptChannel, adYouTubeId, adTikTokId };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
