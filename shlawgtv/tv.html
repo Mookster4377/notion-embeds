@@ -36,6 +36,9 @@
   #yt-ad-wrap { position: absolute; inset: 0; background: #000; }
   #yt-ad-wrap[hidden] { display: none; }
   #yt-ad-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* YouTube shows the title along the top for the first seconds, and again when the mouse is over it */
+  #yt-ad-wrap.playing iframe { pointer-events: none; }
+  #yt-ad-wrap.starting iframe { clip-path: inset(72px 0 0 0); }
   #tt-wrap, #tt-ad-wrap { position: absolute; inset: 0; background: #000; }
   #tt-wrap[hidden], #tt-ad-wrap[hidden] { display: none; }
   #tt-wrap iframe, #tt-ad-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
@@ -1012,15 +1015,14 @@ function updateNowPlaying(seg) {
   b.textContent = entryLabel(seg.entry);
   if (seg.kind === "ad") {
     nowEl.innerHTML = "<b>Commercial break</b>"; // the commercial's own title stays hidden
-    badge.textContent = "COMMERCIAL";
-    badge.hidden = false;
+    badge.hidden = true;
   } else {
     const extra = (seg.entry.folder ? ` (${seg.entry.folder})` : "") +
       (seg.parts > 1 ? ` · part ${seg.part} of ${seg.parts}` : "");
     nowEl.append(mode === "live" ? "On now: " : "Now playing: ", b, extra);
     badge.hidden = true;
   }
-  if (mode === "live") { badge.textContent = seg.kind === "ad" ? "LIVE · COMMERCIAL" : "● LIVE"; badge.hidden = false; }
+  if (mode === "live") { badge.textContent = "● LIVE"; badge.hidden = false; }
   highlight(seg.kind === "ad" ? null : seg.entry);
   updateUpNext();
 }
@@ -1720,8 +1722,7 @@ function ytPlayAd() {
     tryPlay();
   }
   nowEl.innerHTML = "<b>Commercial break</b>";
-  badge.textContent = "COMMERCIAL";
-  badge.hidden = false;
+  badge.hidden = true;
 }
 
 function stopYouTube() {
@@ -1841,6 +1842,7 @@ async function playYtAd(entry, onDone) {
   hideMessage();
   const me = { entry, onDone, started: false, done: false, timer: 0 };
   ytAd = me;
+  hideAdTitle(false);
   const id = S.adYouTubeId(entry);
   me.timer = setTimeout(() => { if (ytAd === me && !me.started) finishYtAd(me); }, 90000);
   if (!id) return finishYtAd(me);
@@ -1866,12 +1868,22 @@ function stopYtAd() {
   try { if (ytAdPlayer) ytAdPlayer.stopVideo(); } catch {}
   ytAdWrap.hidden = true;
 }
+let ytAdTitleTimer = null;
+function hideAdTitle(on) {
+  clearTimeout(ytAdTitleTimer);
+  ytAdWrap.classList.toggle("playing", on);
+  ytAdWrap.classList.toggle("starting", on);
+}
 function ytAdLeft() { try { return Math.max(0, ytAdPlayer.getDuration() - ytAdPlayer.getCurrentTime()); } catch { return 0; } }
 function ytAdState(state) {
   const me = ytAd;
   if (!me) return;
+  // "not started" is also YouTube playing an ad of its own: leave that (and its Skip button) alone
+  if (state === YT.PlayerState.UNSTARTED) hideAdTitle(false);
+  if (state === YT.PlayerState.BUFFERING || state === YT.PlayerState.PLAYING) hideAdTitle(true);
   if (state === YT.PlayerState.PLAYING) {
     me.started = true;
+    ytAdTitleTimer = setTimeout(() => ytAdWrap.classList.remove("starting"), 4500);
     // sound on if allowed; if the browser won't allow it, carry on muted
     try {
       if (!isMuted() && !ytLocked && ytAdPlayer.isMuted()) { ytAdPlayer.unMute(); ytAdPlayer.setVolume(100); }
