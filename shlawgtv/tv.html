@@ -145,8 +145,10 @@
   .yt-toggle[aria-expanded="true"] .arrow { transform: rotate(90deg); }
   .yt-videos { list-style: none; margin: 0 0 6px; padding: 0; }
   .yt-videos[hidden] { display: none; }
-  .yt-videos .entry.yt-video { padding: 4px 16px 4px 54px; font-size: 14px; color: var(--muted); }
-  .folder-items .yt-videos .entry.yt-video { padding-left: 72px; }
+  .yt-videos .ad-row { padding-left: 42px; }
+  .folder-items .yt-videos .ad-row { padding-left: 62px; }
+  .yt-videos .ad-check { width: 14px; height: 14px; }
+  .yt-videos .entry.yt-video { padding: 4px 16px 4px 10px; font-size: 14px; color: var(--muted); }
   .yt-videos .entry.yt-video:hover { color: var(--text); }
   .yt-videos .entry.yt-video.playing { color: var(--accent); font-weight: 600; }
   .yt-loading { padding: 4px 16px 4px 54px; font-size: 13px; color: var(--muted); }
@@ -504,7 +506,7 @@ function addPlaylistVideoList(entry, li) {
   li.append(row, list);
 
   const idsPromise = getPlaylistIds(info.list);
-  idsPromise.then(ids => { label.textContent = ids.length ? `${ids.length} videos` : "Couldn't load videos"; addYtKeyNote(li, info.list, ids); })
+  idsPromise.then(ids => { label.textContent = ids.length ? `${ids.length} videos` : "Couldn't load videos"; if (ids.length && !isCommercial(entry)) { label.ytList = { entry, ids }; updateOnOff(); } addYtKeyNote(li, info.list, ids); })
     .catch(() => { label.textContent = "Couldn't load videos"; });
 
   let filled = false;
@@ -531,10 +533,22 @@ function addPlaylistVideoList(entry, li) {
       b.ytEntry = entry;
       b.textContent = `${i + 1}. …`;
       b.addEventListener("click", () => playOnDemand(entry, { ytStart: i }));
-      item.appendChild(b);
+      let cb = null;
+      if (isCommercial(entry)) item.appendChild(b);
+      else {
+        const row = document.createElement("div");
+        row.className = "ad-row";
+        cb = onOffCheckbox("videos", { show: entry, vid: id, title: `video ${i + 1}` });
+        row.append(cb, b);
+        item.appendChild(row);
+      }
       list.appendChild(item);
-      getVideoTitle(id).then(t => { b.textContent = `${i + 1}. ${t || "Unavailable video"}`; });
+      getVideoTitle(id).then(t => {
+        b.textContent = `${i + 1}. ${t || "Unavailable video"}`;
+        if (cb && t) cb.setAttribute("aria-label", `Play "${t}"`);
+      });
     });
+    updateOnOff();
     markPlaylistVideo();
   });
 }
@@ -793,14 +807,32 @@ function setAdChoice(file, key, value) {
   try { localStorage.setItem(ADS_OFF_KEY, JSON.stringify(all)); } catch {}
 }
 // the same video can be a show and a commercial: those are switched separately
-function onOffKey(kind, entry, file) { return (kind === "shows" ? "show|" : "") + adKey(entry, file); }
+// (kind "videos" is one video of a YouTube playlist: { show, vid }, saved as "videosOff": [video ids] on the show)
+function onOffKey(kind, entry, file) {
+  if (kind === "videos") return videoKeyStart(entry.show, file) + entry.vid;
+  return (kind === "shows" ? "show|" : "") + adKey(entry, file);
+}
+function videoKeyStart(show, file) { return `vid|${adKey(show, file)}|`; }
+// the videos of a playlist that are off, as a Set of video ids
+function videosOff(show) {
+  const file = chFile(), start = videoKeyStart(show, file), off = new Set();
+  for (const e of itemsOf("shows", channel)) {
+    if (e && Array.isArray(e.videosOff) && videoKeyStart(e, file) === start) e.videosOff.forEach(v => off.add(v));
+  }
+  const set = (key, isOffNow) => { if (key.startsWith(start)) { if (isOffNow) off.add(key.slice(start.length)); else off.delete(key.slice(start.length)); } };
+  for (const [key, c] of Object.entries(adChoices()[file] || {})) if (choiceCounts(c)) set(key, c.off);
+  for (const [key, v] of adSaves.get(file) || []) set(key, v);
+  return off;
+}
+// once saved, the channel file decides (after a while: the website takes a few minutes to show a change)
+function choiceCounts(c) { return !!c && !(c.saved && Date.now() - c.saved > 15 * 60000); }
 function isOff(kind, entry) {
+  if (kind === "videos") return videosOff(entry.show).has(entry.vid);
   const file = chFile(), key = onOffKey(kind, entry, file);
   const waiting = adSaves.get(file);
   if (waiting && waiting.has(key)) return waiting.get(key);
   const c = (adChoices()[file] || {})[key];
-  // once saved, the channel file decides (after a while: the website takes a few minutes to show a change)
-  if (c && !(c.saved && Date.now() - c.saved > 15 * 60000)) return c.off;
+  if (choiceCounts(c)) return c.off;
   return itemsOf(kind, channel).some(e => e && e.off === true && onOffKey(kind, e, file) === key);
 }
 function isAdOff(entry) { return isOff("ads", entry); }
@@ -819,8 +851,17 @@ function onOffCheckbox(kind, entry) {
   return cb;
 }
 function updateOnOff() {
+  const lists = new Map(); // a playlist can have hundreds of videos: look up its list once
+  const offIn = show => { if (!lists.has(show)) lists.set(show, videosOff(show)); return lists.get(show); };
+  for (const label of guide.querySelectorAll(".yt-toggle .label")) {
+    if (!label.ytList) continue;
+    const { entry, ids } = label.ytList, off = offIn(entry);
+    const on = ids.filter(id => !off.has(id)).length;
+    label.textContent = on === ids.length ? `${on} videos` : `${on} of ${ids.length} videos on`;
+  }
   for (const cb of document.querySelectorAll(".ad-check")) {
-    const off = isOff(cb.onOff.kind, cb.onOff.entry);
+    const { kind, entry } = cb.onOff;
+    const off = kind === "videos" ? offIn(entry.show).has(entry.vid) : isOff(kind, entry);
     cb.checked = !off;
     const row = cb.closest(".ad-row");
     if (row) row.classList.toggle("off", off);
@@ -843,7 +884,7 @@ function setOff(kind, entry, off) {
     adSaveTimer = setTimeout(saveAds, 900); // several quick clicks become one save
   } else showToast(`${off ? "Off" : "On"}, on this device only.` + (canSave() ? "" : " To change every screen, add your key under ✎ Edit."), 5000);
   updateOnOff();
-  if (mode === "ondemand" && !yt?.inAd) updateUpNext();
+  if (mode === "ondemand") { if (!yt) updateUpNext(); else if (!yt.inAd) updateYtNowPlaying(); }
 }
 async function saveAds() {
   if (edBusy) { adSaveTimer = setTimeout(saveAds, 500); return; }
@@ -862,6 +903,18 @@ async function saveAds() {
           if (!changes.has(key)) continue;
           found.add(key);
           if (changes.get(key)) e.off = true; else delete e.off;
+        }
+        for (const e of itemsOf("shows", ch)) {
+          if (!e || !e.youtube) continue;
+          const start = videoKeyStart(e, file), off = new Set(Array.isArray(e.videosOff) ? e.videosOff : []);
+          let touched = false;
+          for (const [key, isOffNow] of changes) {
+            if (!key.startsWith(start)) continue;
+            found.add(key);
+            touched = true;
+            if (isOffNow) off.add(key.slice(start.length)); else off.delete(key.slice(start.length));
+          }
+          if (touched) { if (off.size) e.videosOff = [...off]; else delete e.videosOff; }
         }
       };
       apply(raw);
@@ -1332,7 +1385,20 @@ async function playYouTubeSegment(seg, my) {
   const shuffled = !!seg.shuffle && ids.length > 1;
   if (shuffled) ids = S.shuffle(ids, Math.random); // a new random order each time you press Shuffle
   yt = { seg, ids, i: 0, my, inAd: false, adQueue: [], pendingI: 0, resumeAt: null, nextCut: Infinity, breaking: false, shuffled };
-  ytLoad(Math.min(Math.max(0, seg.startIndex || 0), ids.length - 1));
+  // a video you clicked plays even if it's off; otherwise start at the first one that's on
+  const start = seg.startIndex != null ? Math.min(Math.max(0, seg.startIndex), ids.length - 1) : ytNextOn(0);
+  if (start < ids.length) return ytLoad(start);
+  stopYouTube();
+  if (segIndex > 0) return advance();
+  setScreen("video");
+  showMessage("Every video in this playlist is turned off. Tick some in the guide, or click one to watch it.");
+}
+// The first video from number `i` on that isn't turned off, or the playlist's length if there are none.
+function ytNextOn(i) {
+  if (!yt.seg.youtube.list) return i;
+  const off = videosOff(yt.seg.entry);
+  while (i < yt.ids.length && off.has(yt.ids[i])) i++;
+  return i;
 }
 
 // Seconds between mid-video breaks for YouTube, or Infinity when they're off.
@@ -1462,11 +1528,12 @@ function updateYtNowPlaying() {
   badge.hidden = true;
   highlight(entry);
   markPlaylistVideo();
-  if (yt.i + 1 < yt.ids.length) {
-    const current = yt, nextI = yt.i + 1;
+  const nextI = ytNextOn(yt.i + 1);
+  if (nextI < yt.ids.length) {
+    const current = yt, at = yt.i;
     upNextEl.textContent = `Up next: video ${nextI + 1} of ${yt.ids.length}`;
     getVideoTitle(yt.ids[nextI]).then(title => {
-      if (title && yt === current && yt.i + 1 === nextI) upNextEl.textContent = `Up next: ${title}`;
+      if (title && yt === current && yt.i === at && ytNextOn(at + 1) === nextI) upNextEl.textContent = `Up next: ${title}`;
     });
   } else updateUpNext();
 }
@@ -1485,7 +1552,7 @@ function ytError() {
 }
 
 async function ytNext(skipBreak) {
-  const nextI = yt.i + 1;
+  const nextI = ytNextOn(yt.i + 1);
   if (nextI >= yt.ids.length) {
     stopYouTube();
     return advance();
@@ -1587,7 +1654,12 @@ function ytPlayAd() {
     updateYtNowPlaying();
     return;
   }
-  if (!ad) return ytLoad(yt.pendingI);
+  if (!ad) {
+    const i = ytNextOn(yt.pendingI); // it may have been turned off during the break
+    if (i < yt.ids.length) return ytLoad(i);
+    stopYouTube();
+    return advance();
+  }
   yt.inAd = true;
   if (S.adYouTubeId(ad)) {
     const cur = yt;
@@ -1952,7 +2024,10 @@ function back() {
     let t = 0;
     try { t = ytPlayer.getCurrentTime(); } catch {}
     if (t > 5) { try { ytPlayer.seekTo(0, true); } catch {} yt.nextCut = ytBreakStep(); return; }
-    if (yt.i > 0) return ytLoad(yt.i - 1);
+    const off = yt.seg.youtube.list ? videosOff(yt.seg.entry) : new Set();
+    let i = yt.i - 1;
+    while (i >= 0 && off.has(yt.ids[i])) i--;
+    if (i >= 0) return ytLoad(i);
     ytStart = true;
   }
   if (!timeline || segIndex < 0) return;
@@ -3221,7 +3296,7 @@ function breakInfo() {
     const sponsor = yt.sponsor || [];
     return {
       t, d, cuts, sponsor,
-      endBreak: channelHasCommercials() && yt.i + 1 < yt.ids.length,
+      endBreak: channelHasCommercials() && ytNextOn(yt.i + 1) < yt.ids.length,
       key: `${yt.ids[yt.i]}|${Math.round(d)}|${cuts.length}|${sponsor.length}`,
     };
   }
