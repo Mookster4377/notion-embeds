@@ -36,9 +36,9 @@
   #yt-ad-wrap { position: absolute; inset: 0; background: #000; }
   #yt-ad-wrap[hidden] { display: none; }
   #yt-ad-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
-  #tt-wrap { position: absolute; inset: 0; background: #000; }
-  #tt-wrap[hidden] { display: none; }
-  #tt-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #tt-wrap, #tt-ad-wrap { position: absolute; inset: 0; background: #000; }
+  #tt-wrap[hidden], #tt-ad-wrap[hidden] { display: none; }
+  #tt-wrap iframe, #tt-ad-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
   .toast {
     position: absolute; left: 12px; bottom: 56px; background: rgba(0,0,0,.75); color: #fff;
     font-size: 13px; padding: 6px 12px; border-radius: 6px; pointer-events: none;
@@ -349,6 +349,7 @@
     <div id="yt-wrap" hidden><div id="yt-player"></div></div>
     <div id="yt-ad-wrap" hidden><div id="yt-ad-player"></div></div>
     <div id="tt-wrap" hidden></div>
+    <div id="tt-ad-wrap" hidden></div>
     <div class="still" id="still" hidden>
       <img id="still-img" alt="" hidden>
       <div class="card" id="card" hidden><div class="card-title" id="card-title"></div><div class="card-sub" id="card-sub"></div></div>
@@ -748,6 +749,7 @@ function stopVideo() {
   stopTikTok();
   stopStill();
   stopYtAd();
+  stopTtAd();
   player.pause();
   setPlayerSrc("");
   timeline = null;
@@ -970,6 +972,12 @@ function playSegment(index, delta = 0) {
     updateNowPlaying(seg);
     return;
   }
+  if (seg.kind === "ad" && seg.tiktok) {
+    const my = session;
+    playTtAd(seg.entry, () => { if (my === session) advance(); });
+    updateNowPlaying(seg);
+    return;
+  }
   if (seg.still) {
     const my = session;
     showStill(seg.entry, seg.to - seg.from - delta, () => { if (my === session) advance(); });
@@ -1095,13 +1103,16 @@ let yt = null;            // { seg, ids, i, my, inAd, adQueue, pendingI }
 // Which player is on screen: "video" (files), "youtube" or "tiktok".
 function setScreen(which) {
   if (which === "youtube") screenEl.dataset.shape = "wide"; // regular YouTube is 16:9
-  if (which === "tiktok") screenEl.dataset.shape = "tall";  // TikTok is 9:16
+  if (which === "ytad") screenEl.dataset.shape = "wide";
+  if (which === "tiktok" || which === "ttad") screenEl.dataset.shape = "tall";  // TikTok is 9:16
   ytWrap.hidden = which !== "youtube";
   ttWrap.hidden = which !== "tiktok";
   stillEl.hidden = which !== "still";
   if (which !== "still" && still) { clearTimeout(still.timer); still = null; }
   ytAdWrap.hidden = which !== "ytad";
   if (which !== "ytad" && ytAd) stopYtAd();
+  ttAdWrap.hidden = which !== "ttad";
+  if (which !== "ttad" && ttAd) stopTtAd();
   player.style.visibility = which === "video" ? "visible" : "hidden";
   if (which !== "video") player.pause();
   if (which !== "youtube" && ytPlayer && ytPlayer.pauseVideo) { try { ytPlayer.pauseVideo(); } catch {} }
@@ -1572,9 +1583,9 @@ async function ytNext(skipBreak) {
 }
 
 async function pickAds(count) {
-  const pool = adsOn().filter(e => S.adYouTubeId(e) || (!S.isOnline(e) && (e.src || S.isCard(e))));
+  const pool = adsOn().filter(e => S.adYouTubeId(e) || S.adTikTokId(e) || (!S.isOnline(e) && (e.src || S.isCard(e))));
   const ok = [];
-  for (const e of pool) if (S.isStill(e) || S.adYouTubeId(e) || await getDuration(e.src)) ok.push(e);
+  for (const e of pool) if (S.isStill(e) || S.adYouTubeId(e) || S.adTikTokId(e) || await getDuration(e.src)) ok.push(e);
   const picks = [];
   for (let i = 0; i < count && ok.length; i++) {
     let pick = ok[Math.floor(Math.random() * ok.length)];
@@ -1664,6 +1675,9 @@ function ytPlayAd() {
   if (S.adYouTubeId(ad)) {
     const cur = yt;
     playYtAd(ad, () => { if (yt === cur) ytPlayAd(); });
+  } else if (S.adTikTokId(ad)) {
+    const cur = yt;
+    playTtAd(ad, () => { if (yt === cur) ytPlayAd(); });
   } else if (S.isStill(ad)) {
     const cur = yt;
     showStill(ad, S.stillSeconds(ad), () => { if (yt === cur) ytPlayAd(); });
@@ -1838,6 +1852,78 @@ function ytAdState(state) {
   if (state === YT.PlayerState.ENDED) finishYtAd(me);
 }
 
+// ---------- TikTok commercials ----------
+// A commercial can be a TikTok: { "title": "…", "tiktok": "https://www.tiktok.com/@name/video/…" }.
+// Like YouTube commercials it has its own player, so a show waits underneath. One that can't play is skipped.
+const ttAdWrap = document.getElementById("tt-ad-wrap");
+let ttAd = null;          // { entry, onDone, iframe, t, d, started, done, timer, muted, quiet, askedSound }
+function playTtAd(entry, onDone) {
+  stopTtAd();
+  setScreen("ttad");
+  hideMessage();
+  const quiet = isMuted() || !hasActivated();
+  const q = new URLSearchParams({
+    autoplay: "1", loop: "0", controls: "0", music_info: "0", description: "0", rel: "0", closed_caption: "1", muted: quiet ? "1" : "0",
+  });
+  const f = document.createElement("iframe");
+  f.src = `${TT_ORIGIN}/player/v1/${S.adTikTokId(entry)}?${q}`;
+  f.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+  f.title = "Commercial";
+  const me = { entry, onDone, iframe: f, t: 0, d: 0, started: false, done: false, timer: 0, muted: true, quiet: false, askedSound: 0 };
+  ttAd = me;
+  ttAdWrap.innerHTML = "";
+  ttAdWrap.appendChild(f);
+  me.timer = setTimeout(() => { if (ttAd === me && !me.started) finishTtAd(me); }, 20000);
+}
+function ttAdSend(type) {
+  if (ttAd && ttAd.iframe.contentWindow) ttAd.iframe.contentWindow.postMessage({ type, "x-tiktok-player": true }, TT_ORIGIN);
+}
+function finishTtAd(me) {
+  if (me.done) return;
+  stopTtAd();
+  me.onDone();
+}
+function stopTtAd() {
+  const me = ttAd;
+  ttAd = null;
+  if (me) { me.done = true; clearTimeout(me.timer); }
+  ttAdWrap.innerHTML = "";
+  ttAdWrap.hidden = true;
+}
+function ttAdLeft() { return ttAd && ttAd.d > 0 ? Math.max(0, ttAd.d - ttAd.t) : NaN; }
+window.addEventListener("message", e => {
+  const me = ttAd;
+  if (!me || e.origin !== TT_ORIGIN || e.source !== me.iframe.contentWindow) return;
+  let d = e.data;
+  if (typeof d === "string") { try { d = JSON.parse(d); } catch { return; } }
+  if (!d || typeof d !== "object") return;
+  const value = d.value !== undefined ? d.value : d;
+  if (d.type === "onPlayerReady") ttAdSend("play");
+  else if (d.type === "onStateChange") {
+    if (value === 1) me.started = true;
+    if (value === 2 && !touchedJustNow()) {
+      // paused right after turning the sound on: the browser refused it, so carry on muted
+      if (Date.now() - me.askedSound < 1500) { me.quiet = true; ttAdSend("mute"); }
+      setTimeout(() => { if (ttAd === me) ttAdSend("play"); }, 300);
+    }
+    if (value === 0) finishTtAd(me);
+  } else if (d.type === "onCurrentTime") {
+    me.t = Number(value.currentTime) || 0;
+    me.d = Number(value.duration) || 0;
+    if (me.t > 0) me.started = true;
+    // TikTok starts muted and ignores requests until it's really playing: ask until it says the sound is on
+    if (me.t > 0 && me.muted && !me.quiet && !isMuted() && hasActivated() && Date.now() - me.askedSound > 1000) {
+      me.askedSound = Date.now();
+      ttAdSend("unMute");
+    }
+  } else if (d.type === "onMute") {
+    me.muted = value === true;
+  } else if (d.type === "onPlayerError") {
+    if (value && value.errorCode === 3002) { me.quiet = true; ttAdSend("mute"); ttAdSend("play"); } // the browser refused sound: play it muted
+    else finishTtAd(me);
+  }
+});
+
 // ---------- Title cards and pictures ----------
 // Shown for a set number of seconds ("seconds" in the channel file), then the next thing plays.
 const stillEl = document.getElementById("still");
@@ -1892,6 +1978,7 @@ function ytOnScreen() { return !!(yt && !yt.inAd && ytPlayer && !ytWrap.hidden);
 function applySound() {
   player.muted = isMuted();
   if (ytAd && ytAdPlayer) { try { if (isMuted() || ytLocked) ytAdPlayer.mute(); else ytAdPlayer.unMute(); } catch {} }
+  if (ttAd) ttAdSend(isMuted() ? "mute" : "unMute");
   applyMusicMute();
   if (ytOnScreen()) {
     try {
@@ -2006,7 +2093,7 @@ function skip() {
   if (mode === "live") return showToast("Live TV can't skip. Turn live off to pick what to watch.");
   if (tt) return ttFinish();
   if (yt) {
-    if (yt.inAd) { stopStill(); stopYtAd(); player.pause(); return ytPlayAd(); }
+    if (yt.inAd) { stopStill(); stopYtAd(); stopTtAd(); player.pause(); return ytPlayAd(); }
     return ytNext(true);
   }
   if (!timeline || segIndex < 0) return;
@@ -3273,7 +3360,7 @@ function fmtClock(sec) {
 
 function channelHasCommercials() {
   return !!S.parseBreaks(channel && channel.breaks) &&
-    adsOn().some(e => (e.src && !S.isOnline(e)) || S.isCard(e) || S.adYouTubeId(e));
+    adsOn().some(e => (e.src && !S.isOnline(e)) || S.isCard(e) || S.adYouTubeId(e) || S.adTikTokId(e));
 }
 
 // What's playing and where its breaks are: { t, d, cuts, endBreak, sponsor, key } or { inAd, ... }.
@@ -3285,7 +3372,7 @@ function breakInfo() {
       key: `tt|${tt.seg.tiktok}|${Math.round(tt.d)}` };
   }
   if (yt) {
-    if (yt.inAd) return { inAd: true, left: still ? stillLeft() : ytAd ? ytAdLeft() : player.duration - player.currentTime, more: yt.adQueue.length };
+    if (yt.inAd) return { inAd: true, left: still ? stillLeft() : ytAd ? ytAdLeft() : ttAd ? ttAdLeft() : player.duration - player.currentTime, more: yt.adQueue.length };
     let t, d;
     try { t = ytPlayer.getCurrentTime(); d = ytPlayer.getDuration(); } catch { return null; }
     if (!(d > 0)) return null;
@@ -3306,7 +3393,7 @@ function breakInfo() {
   if (seg.kind === "ad") {
     let more = 0;
     for (let i = segIndex + 1; segs[i] && segs[i].kind === "ad"; i++) more++;
-    return { inAd: true, left: still ? stillLeft() : ytAd ? ytAdLeft() : player.duration - player.currentTime, more };
+    return { inAd: true, left: still ? stillLeft() : ytAd ? ytAdLeft() : ttAd ? ttAdLeft() : player.duration - player.currentTime, more };
   }
   if (seg.kind !== "program" || seg.still) return null;
   const parts = segs.filter(s => s.kind === "program" && s.entry === seg.entry);
@@ -3436,7 +3523,7 @@ async function goLive() {
     // YouTube can't join partway through on a schedule, so live mode leaves it out.
     const items = all.filter(e => !S.isOnline(e));
     const tl = await S.buildTimeline({
-      items, ads: adsOn().filter(e => !S.isYouTube(e)), breaks: S.parseBreaks(channel.breaks), rand, getDuration,
+      items, ads: adsOn().filter(e => !S.isOnline(e)), breaks: S.parseBreaks(channel.breaks), rand, getDuration,
     });
     if (my !== session) return;
     liveCache = { key, tl, youtubeSkipped: all.length - items.length, turnedOff: listed.length > 0 && !all.length };
