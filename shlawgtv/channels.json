@@ -23,6 +23,10 @@
     {
       "name": "Action Adventure",
       "file": "action-adventure.json"
+    },
+    {
+      "name": "Autumn",
+      "file": "autumn.json"
     }
   ],
   "github": {
