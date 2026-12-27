@@ -222,13 +222,15 @@
 
   // "bumpers": the first and last video of every commercial break.
   // { "on": true, "shuffle": true, "first": [...], "last": [...] }. Each list can hold
-  // { "title": ..., "src": ... } entries or plain file paths. Returns null when off or empty.
+  // { "title": ..., "src": ... } entries, single TikToks or YouTube videos, title cards or plain file paths.
+  // "both": [...] is one list used for the first and the last. Returns null when off or empty.
   function parseBumpers(b) {
     if (!b || typeof b !== "object" || b.on === false) return null;
     const list = v => (Array.isArray(v) ? v : v ? [v] : [])
       .map(e => (typeof e === "string" ? { src: e } : e))
-      .filter(e => e && e.src && !isOnline(e));
-    const first = list(b.first), last = list(b.last);
+      .filter(e => e && (isYouTube(e) ? !!adYouTubeId(e) : isTikTok(e) ? !!adTikTokId(e) : e.src || isCard(e)));
+    const both = list(b.both);
+    const first = [...list(b.first), ...both], last = [...list(b.last), ...both];
     if (!first.length && !last.length) return null;
     return { first, last, shuffle: b.shuffle !== false };
   }
@@ -236,15 +238,18 @@
   // Picks from a list: at random (never the same one twice in a row) or in order, round and round.
   function makePicker(pool, shuffleOn, rand = Math.random) {
     let next = 0, last = null;
-    return function pick() {
+    // `not`: one to avoid if there's another (the clip that already started this break)
+    return function pick(not = null) {
       if (!pool.length) return null;
       let p;
       if (shuffleOn) {
-        p = pool[Math.floor(rand() * pool.length)];
-        if (pool.length > 1 && p === last) p = pool[(pool.indexOf(p) + 1) % pool.length];
+        let ok = pool.filter(e => e !== last && e !== not);
+        if (!ok.length) ok = pool.filter(e => e !== not);
+        if (!ok.length) ok = pool;
+        p = ok[Math.floor(rand() * ok.length)];
       } else {
-        p = pool[next % pool.length];
-        next++;
+        p = pool[next++ % pool.length];
+        if (p === not) p = pool[next++ % pool.length];
       }
       last = p;
       return p;
@@ -258,7 +263,7 @@
     if (!ads) return null;
     const everyMinutes = Math.max(0, Number(b.everyMinutes) || 0);
     // a break lasts at least this long: more commercials play until it does (0 = just `ads` of them)
-    const min = b.minSeconds == null ? 60 : Number(b.minSeconds);
+    const min = b.minSeconds == null ? 120 : Number(b.minSeconds);
     const minSeconds = min > 0 ? Math.min(600, min) : 0;
     return { ads, everyMinutes, minSeconds, bumpers: parseBumpers(b.bumpers) };
   }
@@ -300,15 +305,18 @@
     const adSet = new Set(ads);
     const segments = [];
     let lastAd = null;
-    const pickFirst = bump ? makePicker(bump.first.filter(playable), bump.shuffle, rand) : () => null;
-    const pickLast = bump ? makePicker(bump.last.filter(playable), bump.shuffle, rand) : () => null;
+    // live TV needs every length in advance, so it leaves out TikTok and YouTube ones
+    const bumperOk = e => playable(e) && !(fillBreaks && isOnline(e));
+    const pickFirst = bump ? makePicker(bump.first.filter(bumperOk), bump.shuffle, rand) : () => null;
+    const pickLast = bump ? makePicker(bump.last.filter(bumperOk), bump.shuffle, rand) : () => null;
     const addBumper = (entry, role) => {
-      if (entry) segments.push({ kind: "ad", role, entry, src: entry.src, from: 0, to: durOf(entry), still: isStill(entry) });
+      if (entry) segments.push(Object.assign(adSegment(entry, durOf(entry)), { role }));
+      return entry;
     };
 
     function addBreak() {
       if (!adPool.length) return;
-      addBumper(pickFirst(), "first");
+      const opener = addBumper(pickFirst(), "first");
       const played = new Set();
       let seconds = 0;
       for (let i = 0; i < breaks.ads; i++) {
@@ -330,7 +338,7 @@
         played.add(pick);
         seconds += durOf(pick);
       }
-      addBumper(pickLast(), "last");
+      addBumper(pickLast(opener), "last");
     }
 
     programs.forEach((entry, idx) => {

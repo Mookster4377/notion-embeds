@@ -2,7 +2,98 @@
   "name": "ShlawgTV",
   "breaks": {
     "ads": 1,
-    "everyMinutes": 10
+    "everyMinutes": 10,
+    "minSeconds": 120,
+    "bumpers": {
+      "on": true,
+      "shuffle": true,
+      "both": [
+        {
+          "title": "Start/end clip 1",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7656622363261422862"
+        },
+        {
+          "title": "Start/end clip 2",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7656242058461547789"
+        },
+        {
+          "title": "Start/end clip 3",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7634718939032997150"
+        },
+        {
+          "title": "Start/end clip 4",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7632851273405975822"
+        },
+        {
+          "title": "Start/end clip 5",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7629873870417218830"
+        },
+        {
+          "title": "Start/end clip 6",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7628621139144707359"
+        },
+        {
+          "title": "Start/end clip 7",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7624741335391554829"
+        },
+        {
+          "title": "Start/end clip 8",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7622174106607291661"
+        },
+        {
+          "title": "Start/end clip 9",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7615821582241434894"
+        },
+        {
+          "title": "Start/end clip 10",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7615036927254727966"
+        },
+        {
+          "title": "Start/end clip 11",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7614612760990600478"
+        },
+        {
+          "title": "Start/end clip 12",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7613935110294916365"
+        },
+        {
+          "title": "Start/end clip 13",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7613102745737792799"
+        },
+        {
+          "title": "Start/end clip 14",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7610569901044010253"
+        },
+        {
+          "title": "Start/end clip 15",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7604620085793213709"
+        },
+        {
+          "title": "Start/end clip 16",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7602091521764068622"
+        },
+        {
+          "title": "Start/end clip 17",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7600647447538421006"
+        },
+        {
+          "title": "Start/end clip 18",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7600075614183329054"
+        },
+        {
+          "title": "Start/end clip 19",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7594620485439212830"
+        },
+        {
+          "title": "Start/end clip 20",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7538625177026841887"
+        },
+        {
+          "title": "Start/end clip 21",
+          "tiktok": "https://www.tiktok.com/@waterslide447_/video/7538482454357658911"
+        }
+      ]
+    }
   },
   "shows": [
     {
@@ -2196,11 +2287,6 @@
     {
       "title": "TikTok by @cartives",
       "tiktok": "https://www.tiktok.com/@cartives/video/7628699128872193302",
-      "folder": "TikToks"
-    },
-    {
-      "title": "blink blink blink",
-      "tiktok": "https://www.tiktok.com/@waterslide447_/video/7628621139144707359",
       "folder": "TikToks"
     },
     {
