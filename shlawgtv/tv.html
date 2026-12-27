@@ -506,8 +506,9 @@ function addPlaylistVideoList(entry, li) {
   list.hidden = true;
   li.append(row, list);
 
-  const idsPromise = getPlaylistIds(info.list);
-  idsPromise.then(ids => { label.textContent = ids.length ? `${ids.length} videos` : "Couldn't load videos"; if (ids.length && !isCommercial(entry)) { label.ytList = { entry, ids }; updateOnOff(); } addYtKeyNote(li, info.list, ids); })
+  const listPromise = getPlaylistIds(info.list);
+  const idsPromise = listPromise.then(ids => (ids.length ? withExtras(entry, ids) : ids));
+  idsPromise.then(async ids => { label.textContent = ids.length ? `${ids.length} videos` : "Couldn't load videos"; if (ids.length && !isCommercial(entry)) { label.ytList = { entry, ids }; updateOnOff(); } addYtKeyNote(li, info.list, await listPromise); })
     .catch(() => { label.textContent = "Couldn't load videos"; });
 
   let filled = false;
@@ -561,6 +562,7 @@ function markPlaylistVideo() {
     b.classList.toggle("playing", !!vid && b.dataset.vid === vid && b.ytEntry === yt.seg.entry);
   }
   for (const b of guide.querySelectorAll(".yt-shuffle")) {
+    if (!b.ytEntry) continue; // the API key buttons share the look
     const on = !!yt && yt.shuffled && b.ytEntry === yt.seg.entry;
     b.classList.toggle("active", on);
     b.textContent = on ? "🔀 Shuffling" : "🔀 Shuffle";
@@ -1182,6 +1184,20 @@ function getPlaylistIds(list) {
   }
   return ytIdsCache.get(list);
 }
+// Extra videos ShlawgTV adds to the end of a YouTube playlist (they aren't in it on YouTube):
+//   "extras": [ { "title": "…", "tiktok": "https://www.tiktok.com/@name/video/…" }, { "youtube": "…single video…" } ]
+// In the list of videos a YouTube one is its id, and a TikTok is "tt:" and its id.
+const extraTitles = new Map();
+function withExtras(entry, ids) {
+  const out = [...ids];
+  for (const x of Array.isArray(entry.extras) ? entry.extras : []) {
+    const id = S.adYouTubeId(x) || (S.adTikTokId(x) ? "tt:" + S.adTikTokId(x) : "");
+    if (!id || out.includes(id)) continue;
+    if (x.title) extraTitles.set(id, x.title);
+    out.push(id);
+  }
+  return out;
+}
 function playlistFromPlayer(list) {
   return loadYouTubeApi().then(() => new Promise(resolve => {
       const holder = document.createElement("div");
@@ -1335,6 +1351,8 @@ const ytTitleCache = new Map();
 let titleActive = 0;
 const titleQueue = [];
 function getVideoTitle(id) {
+  if (extraTitles.has(id)) return Promise.resolve(extraTitles.get(id));
+  if (id.startsWith("tt:")) return Promise.resolve("TikTok video");
   if (!ytTitleCache.has(id)) {
     ytTitleCache.set(id, new Promise(resolve => {
       const run = () => {
@@ -1386,7 +1404,7 @@ async function playYouTubeSegment(seg, my) {
   catch (err) { if (my === session) { setScreen("video"); showMessage(err.message); } return; }
   if (my !== session) return;
   let ids = [];
-  try { ids = seg.youtube.list ? await getPlaylistIds(seg.youtube.list) : [seg.youtube.video]; } catch {}
+  try { ids = seg.youtube.list ? withExtras(seg.entry, await getPlaylistIds(seg.youtube.list)) : [seg.youtube.video]; } catch {}
   if (my !== session) return;
   if (!ids.length) {
     setScreen("video");
@@ -1507,6 +1525,18 @@ function ytLoad(i) {
   yt.resumeAt = null;
   yt.nextCut = ytBreakStep();
   yt.sponsor = [];
+  yt.onTikTok = yt.ids[i].startsWith("tt:");
+  if (yt.onTikTok) {
+    // an extra TikTok in the playlist: it plays in TikTok's player, then the playlist carries on
+    const cur = yt;
+    clearTimeout(ytStartTimer);
+    clearTimeout(ytCheckTimer);
+    yt.nextCut = Infinity;
+    try { ytPlayer.stopVideo(); } catch {}
+    playTtAd({ title: extraTitles.get(yt.ids[i]), tiktok: yt.ids[i].slice(3) }, () => { if (yt === cur && yt.i === i && !yt.inAd) ytNext(false); }, true);
+    updateYtNowPlaying();
+    return;
+  }
   const cats = sbCategories();
   if (cats) {
     const current = yt;
@@ -1528,7 +1558,8 @@ function updateYtNowPlaying() {
   if (!yt) return;
   const entry = yt.seg.entry;
   let videoTitle = "";
-  try { videoTitle = (ytPlayer.getVideoData() || {}).title || ""; } catch {}
+  if (yt.onTikTok) videoTitle = extraTitles.get(yt.ids[yt.i]) || "TikTok video";
+  else try { videoTitle = (ytPlayer.getVideoData() || {}).title || ""; } catch {}
   nowEl.innerHTML = "";
   const b = document.createElement("b");
   b.textContent = entry.title || entry.youtube;
@@ -1551,6 +1582,7 @@ function updateYtNowPlaying() {
 
 function ytStateChange(state) {
   if (!yt || yt.my !== session || yt.inAd) return;
+  if (yt.onTikTok) { if (state === YT.PlayerState.PLAYING) try { ytPlayer.stopVideo(); } catch {} return; }
   ytNoteState(state);
   if (state === YT.PlayerState.PLAYING) { ytStarted(); updateYtNowPlaying(); }
   if (state === YT.PlayerState.ENDED) ytNext(false);
@@ -1558,7 +1590,7 @@ function ytStateChange(state) {
 
 // 100 = video removed or private, 101/150 = uploader doesn't allow embedding.
 function ytError() {
-  if (!yt || yt.my !== session || yt.inAd) return;
+  if (!yt || yt.my !== session || yt.inAd || yt.onTikTok) return;
   ytNext(true);
 }
 
@@ -1855,21 +1887,22 @@ function ytAdState(state) {
 // ---------- TikTok commercials ----------
 // A commercial can be a TikTok: { "title": "…", "tiktok": "https://www.tiktok.com/@name/video/…" }.
 // Like YouTube commercials it has its own player, so a show waits underneath. One that can't play is skipped.
+// (asShow: an extra TikTok in a playlist, with TikTok's controls, and you can pause it)
 const ttAdWrap = document.getElementById("tt-ad-wrap");
-let ttAd = null;          // { entry, onDone, iframe, t, d, started, done, timer, muted, quiet, askedSound }
-function playTtAd(entry, onDone) {
+let ttAd = null;          // { entry, onDone, iframe, t, d, started, done, timer, asShow, muted, quiet, asked, askedSound }
+function playTtAd(entry, onDone, asShow = false) {
   stopTtAd();
   setScreen("ttad");
   hideMessage();
   const quiet = isMuted() || !hasActivated();
   const q = new URLSearchParams({
-    autoplay: "1", loop: "0", controls: "0", music_info: "0", description: "0", rel: "0", closed_caption: "1", muted: quiet ? "1" : "0",
+    autoplay: "1", loop: "0", controls: asShow ? "1" : "0", music_info: "0", description: "0", rel: "0", closed_caption: "1", muted: quiet ? "1" : "0",
   });
   const f = document.createElement("iframe");
   f.src = `${TT_ORIGIN}/player/v1/${S.adTikTokId(entry)}?${q}`;
   f.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
-  f.title = "Commercial";
-  const me = { entry, onDone, iframe: f, t: 0, d: 0, started: false, done: false, timer: 0, muted: true, quiet: false, askedSound: 0 };
+  f.title = asShow ? entry.title || "TikTok video" : "Commercial";
+  const me = { entry, onDone, iframe: f, t: 0, d: 0, started: false, done: false, timer: 0, asShow, muted: true, quiet: false, asked: 0, askedSound: 0 };
   ttAd = me;
   ttAdWrap.innerHTML = "";
   ttAdWrap.appendChild(f);
@@ -1901,9 +1934,10 @@ window.addEventListener("message", e => {
   if (d.type === "onPlayerReady") ttAdSend("play");
   else if (d.type === "onStateChange") {
     if (value === 1) me.started = true;
-    if (value === 2 && !touchedJustNow()) {
+    const refused = Date.now() - me.askedSound < 1500;
+    if (value === 2 && !touchedJustNow() && (!me.asShow || refused)) {
       // paused right after turning the sound on: the browser refused it, so carry on muted
-      if (Date.now() - me.askedSound < 1500) { me.quiet = true; ttAdSend("mute"); }
+      if (refused) { me.quiet = true; ttAdSend("mute"); }
       setTimeout(() => { if (ttAd === me) ttAdSend("play"); }, 300);
     }
     if (value === 0) finishTtAd(me);
@@ -1912,12 +1946,14 @@ window.addEventListener("message", e => {
     me.d = Number(value.duration) || 0;
     if (me.t > 0) me.started = true;
     // TikTok starts muted and ignores requests until it's really playing: ask until it says the sound is on
-    if (me.t > 0 && me.muted && !me.quiet && !isMuted() && hasActivated() && Date.now() - me.askedSound > 1000) {
+    if (me.t > 0 && me.muted && me.asked < 5 && !me.quiet && !isMuted() && hasActivated() && Date.now() - me.askedSound > 1000) {
       me.askedSound = Date.now();
+      me.asked++;
       ttAdSend("unMute");
     }
   } else if (d.type === "onMute") {
     me.muted = value === true;
+    if (!me.muted) me.asked = 5; // it's on: from here the sound is up to you
   } else if (d.type === "onPlayerError") {
     if (value && value.errorCode === 3002) { me.quiet = true; ttAdSend("mute"); ttAdSend("play"); } // the browser refused sound: play it muted
     else finishTtAd(me);
@@ -2109,7 +2145,8 @@ function back() {
   let ytStart = false;      // in the first seconds of the first video of a YouTube item
   if (yt && !yt.inAd) {
     let t = 0;
-    try { t = ytPlayer.getCurrentTime(); } catch {}
+    if (yt.onTikTok) { t = ttAd ? ttAd.t : 0; if (t > 5) return ytLoad(yt.i); }
+    else try { t = ytPlayer.getCurrentTime(); } catch {}
     if (t > 5) { try { ytPlayer.seekTo(0, true); } catch {} yt.nextCut = ytBreakStep(); return; }
     const off = yt.seg.youtube.list ? videosOff(yt.seg.entry) : new Set();
     let i = yt.i - 1;
@@ -3374,6 +3411,11 @@ function breakInfo() {
   if (yt) {
     if (yt.inAd) return { inAd: true, left: still ? stillLeft() : ytAd ? ytAdLeft() : ttAd ? ttAdLeft() : player.duration - player.currentTime, more: yt.adQueue.length };
     let t, d;
+    if (yt.onTikTok) {
+      if (!ttAd || !(ttAd.d > 0)) return null;
+      return { t: ttAd.t, d: ttAd.d, cuts: [], sponsor: [], key: `${yt.ids[yt.i]}|${Math.round(ttAd.d)}`,
+        endBreak: channelHasCommercials() && ytNextOn(yt.i + 1) < yt.ids.length };
+    }
     try { t = ytPlayer.getCurrentTime(); d = ytPlayer.getDuration(); } catch { return null; }
     if (!(d > 0)) return null;
     const cuts = [];

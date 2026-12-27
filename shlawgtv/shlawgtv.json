@@ -8,7 +8,13 @@
     {
       "title": "Pure Tomfoolery",
       "youtube": "https://www.youtube.com/playlist?list=PLXzSbdbQUsH8",
-      "folder": "youtube"
+      "folder": "youtube",
+      "extras": [
+        {
+          "title": "Fox News TikTok",
+          "tiktok": "https://www.tiktok.com/@foxnews/video/7664989439541710093"
+        }
+      ]
     }
   ],
   "movies": [],
@@ -92,10 +98,6 @@
     {
       "title": "it’s Dooming time",
       "youtube": "https://www.youtube.com/watch?v=5ZkoQvzvUcQ"
-    },
-    {
-      "title": "Fox News TikTok",
-      "tiktok": "https://www.tiktok.com/@foxnews/video/7664989439541710093"
     }
   ]
 }
