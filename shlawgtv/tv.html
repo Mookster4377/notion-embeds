@@ -71,7 +71,7 @@
   .flash-panel input[type=number] { width: 76px; }
   .flash-panel label { display: inline-flex; align-items: center; gap: 6px; }
   .flash-panel .mp-now { white-space: normal; }
-  .flash-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 134px; overflow: auto; flex: none; }
+  .flash-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 180px; overflow: auto; flex: none; }
   .flash-list:empty { display: none; }
   /* small windows: scroll past the panel instead of squashing the TV */
   @media (min-width: 761px) {
@@ -79,9 +79,12 @@
     body:not(.theater) main:has(#flash-panel:not([hidden])) > * { flex-shrink: 0; }
     body:not(.theater) main:has(#flash-panel:not([hidden])) .screen { min-height: 260px; }
   }
-  .flash-item { position: relative; width: 62px; height: 62px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: grid; grid-template: 100% / 100%; place-items: center; text-align: center; font-size: 12px; }
+  .flash-item { position: relative; width: 84px; height: 84px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: grid; grid-template: 100% / 100%; place-items: center; text-align: center; font-size: 12px; }
   .flash-item img { width: 100%; height: 100%; object-fit: contain; border-radius: 7px; }
   .flash-panel .flash-item button { position: absolute; top: 3px; right: 3px; padding: 0 6px; }
+  .flash-panel .flash-item .flash-snd { top: auto; bottom: 3px; }
+  .flash-panel .flash-item .flash-snd.on { color: var(--accent); border-color: var(--accent); }
+  .flash-sname { color: var(--muted); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* timeline under the video showing where commercials will come */
   .break-bar { display: flex; flex-direction: column; gap: 6px; }
   .break-bar[hidden] { display: none; }
@@ -341,7 +344,7 @@
       <button id="skip-btn" title="Next (→)">Next ⏭</button>
       <button id="guide-btn" title="Show or hide the guide (G)">☰ Guide</button>
       <button id="music-btn" title="Background music that repeats">🎵 Music</button>
-      <button id="flash-btn" title="Show your own pictures or GIFs for a split second, every so often">⚡ Flash</button>
+      <button id="flash-btn" title="Show your own pictures or GIFs for a split second, with a sound if you like, every so often">⚡ Flash</button>
       <button id="plex-btn" title="Connect your Plex server">▶ Plex</button>
       <button id="edit-btn" title="Edit this channel: add videos, rename, reorder, remove">✎ Edit</button>
       <button id="theater-btn" title="Theater mode: a wide screen with the guide underneath (T)">▭ Theater</button>
@@ -382,6 +385,13 @@
       <label>Order <select id="flash-order"><option value="random">random</option><option value="list">one after another</option></select></label>
       <label>Size <select id="flash-size"><option value="whole">whole picture</option><option value="fill">fill the screen</option></select></label>
       <label><input id="flash-ads" type="checkbox" checked> During commercials too</label>
+    </div>
+    <div class="mp-row">
+      <button id="flash-sound">🔊 Sound for all pictures</button>
+      <input id="flash-sound-file" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac" hidden>
+      <span class="flash-sname" id="flash-sound-name">No sound</span>
+      <button id="flash-sound-off" title="Remove this sound" aria-label="Remove the sound for all pictures" hidden>✕</button>
+      <label>Volume <input id="flash-volume" type="range" min="0" max="100" value="80"></label>
     </div>
     <div class="mp-row">
       <button id="flash-test">⚡ Try it now</button>
@@ -2325,6 +2335,7 @@ function applySound() {
   if (ytAd && ytAdPlayer) { try { if (isMuted() || ytLocked) ytAdPlayer.mute(); else ytAdPlayer.unMute(); } catch {} }
   if (ttAd) ttAdSend(isMuted() ? "mute" : "unMute");
   applyMusicMute();
+  if (isMuted()) stopFlashSound();
   if (ytOnScreen()) {
     try {
       if (isMuted() || ytLocked) ytPlayer.mute();
@@ -3789,11 +3800,14 @@ setInterval(updateLogoVisibility, 500);
 
 // ---------- Flash: pictures for a split second (⚡ Flash) ----------
 // Shows one of your pictures or GIFs over whatever's playing, for a moment, every so often. It's kept in flash.json:
-//   { "on": true, "every": 60, "seconds": 0.2, "order": "random", "size": "whole", "ads": true, "images": [{ "src": "…", "title": "…" }] }
+//   { "on": true, "every": 60, "seconds": 0.2, "order": "random", "size": "whole", "ads": true, "volume": 80,
+//     "sound": { "src": "…" }, "images": [{ "src": "…", "title": "…", "sound": { "src": "…" } }] }
+// "sound" is played with every picture that doesn't have a sound of its own.
 // Like music, changes are saved for every screen when this device can save. Otherwise they stay on this device.
 const FLASH_FILE = "flash.json";
 const FLASH_KEY = "shlawgTv.flash";  // this device's version: { flash, saved } (saved = when it was also saved for everyone)
 const FLASH_EXT = /\.(png|jpe?g|gif|webp)$/i;
+const FLASH_SOUND_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i;
 const FLASH_MIN_EVERY = 1;           // never more than one a second: faster flashing can trigger seizures
 const flashBtn = document.getElementById("flash-btn");
 const flashPanel = document.getElementById("flash-panel");
@@ -3810,12 +3824,18 @@ const flashPics = new Map();         // src -> { img, url, ready, bad }
 function flashClean(v) {
   v = v && typeof v === "object" ? v : {};
   const num = (x, d, lo, hi) => { x = Number(x); return x > 0 ? Math.min(hi, Math.max(lo, x)) : d; };
+  const sound = e => (typeof e === "string" ? { src: e } : e && typeof e.src === "string" && e.src ? { src: e.src, title: e.title } : undefined);
+  const vol = v.volume == null ? 80 : Number(v.volume);
   return {
+    sound: sound(v.sound), volume: vol >= 0 ? Math.min(100, vol) : 80,
     on: v.on !== false, every: num(v.every, 60, FLASH_MIN_EVERY, 86400), seconds: num(v.seconds, 0.2, 0.05, 10),
     order: v.order === "list" ? "list" : "random", size: v.size === "fill" ? "fill" : "whole", ads: v.ads !== false,
-    images: (Array.isArray(v.images) ? v.images : []).map(e => (typeof e === "string" ? { src: e } : e)).filter(e => e && typeof e.src === "string" && e.src),
+    images: (Array.isArray(v.images) ? v.images : []).map(e => (typeof e === "string" ? { src: e } : e)).filter(e => e && typeof e.src === "string" && e.src)
+      .map(e => ({ ...e, sound: sound(e.sound) })),
   };
 }
+// Everything with a file in it: the pictures, their own sounds, and the sound for all of them.
+const flashFiles = v => [...v.images, ...v.images.map(e => e.sound), v.sound].filter(Boolean);
 function flashDevice() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem(FLASH_KEY) || "null"); } catch {}
@@ -3839,8 +3859,63 @@ function useFlash() {
   renderFlash();
 }
 
+// ---- sounds ----
+// Loaded ahead of time too, and played through Web Audio so they start exactly with the picture. Browsers only
+// allow sound after a tap or key press on the page, so until then pictures come up silently.
+const flashSounds = new Map();       // src -> { buf, bad }
+let flashCtx = null, flashGain = null, flashPlaying = null;
+function flashAudio() {
+  if (!flashCtx) {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return null;
+    flashCtx = new C();
+    flashGain = flashCtx.createGain();
+    flashGain.connect(flashCtx.destination);
+  }
+  return flashCtx;
+}
+for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => {
+  if (flashFiles(flash).some(e => flashSounds.has(e.src)) && flashAudio() && flashCtx.state !== "running") flashCtx.resume().catch(() => {});
+}, true);
+async function prepareFlashSounds() {
+  const want = new Set([flash.sound, ...flash.images.map(e => e.sound)].filter(Boolean).map(e => e.src));
+  for (const src of flashSounds.keys()) if (!want.has(src)) flashSounds.delete(src);
+  for (const src of want) {
+    if (flashSounds.has(src)) continue;
+    const s = { buf: null, bad: false };
+    flashSounds.set(src, s);
+    try {
+      let file = null;
+      try { file = await musicDbDo("readonly", st => st.get("flash:" + src)); } catch {}
+      if (!file) {
+        if (src.startsWith("device:")) throw new Error("missing");
+        const r = await fetch(src);
+        if (!r.ok) throw new Error(`error ${r.status}`);
+        file = await r.blob();
+      }
+      s.buf = await flashAudio().decodeAudioData(await file.arrayBuffer());
+    } catch { s.bad = true; }
+    if (hasActivated() && flashCtx && flashCtx.state !== "running") flashCtx.resume().catch(() => {});
+    renderFlash();
+  }
+}
+// It plays to its end, even after the picture is gone. The next picture's sound takes over from it.
+function playFlashSound(entry) {
+  const e = entry.sound || flash.sound, s = e && flashSounds.get(e.src);
+  if (!s || !s.buf || isMuted() || !flashCtx || flashCtx.state !== "running") return;
+  stopFlashSound();
+  flashGain.gain.value = flash.volume / 100;
+  const n = flashPlaying = flashCtx.createBufferSource();
+  n.buffer = s.buf;
+  n.connect(flashGain);
+  n.onended = () => { if (flashPlaying === n) flashPlaying = null; };
+  n.start();
+}
+function stopFlashSound() { if (flashPlaying) { try { flashPlaying.stop(); } catch {} flashPlaying = null; } }
+
 // The pictures are loaded ahead of time, so they appear the instant they're due.
 async function prepareFlashPics() {
+  prepareFlashSounds();
   const want = new Set(flash.images.map(e => e.src));
   for (const [src, p] of flashPics) if (!want.has(src)) { p.img.remove(); if (p.url) URL.revokeObjectURL(p.url); flashPics.delete(src); }
   for (const src of want) {
@@ -3889,6 +3964,7 @@ async function flashNow(index = flashPick()) {
   } catch {}
   flashEl.classList.toggle("fill", flash.size === "fill");
   p.img.classList.add("show");
+  playFlashSound(flash.images[index]);
   // the time counts from when it's really on the screen
   await new Promise(r => { const t = setTimeout(r, 100); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
   await new Promise(r => setTimeout(r, flash.seconds * 1000));
@@ -3929,9 +4005,14 @@ function renderFlash() {
     x.title = "Remove this picture";
     x.setAttribute("aria-label", "Remove " + name);
     x.addEventListener("click", () => removeFlashPic(e.src));
-    box.append(x);
+    box.append(x, flashSoundButton(e, name));
     flashList.append(box);
   });
+  const all = flash.sound, bad = all && flashSounds.get(all.src)?.bad;
+  $f("sound-name").textContent = !all ? "No sound" : bad ? "Couldn't load " + (all.title || "the sound") : "♪ " + (all.title || all.src.split("/").pop());
+  $f("sound-name").classList.toggle("mp-err", !!bad);
+  $f("sound-off").hidden = !all;
+  if (document.activeElement !== $f("volume")) $f("volume").value = flash.volume;
   const d = flashDevice(), only = d && !d.saved;
   $f("test").disabled = !flash.images.length;
   $f("share").hidden = !(only && canSave());
@@ -3940,6 +4021,39 @@ function renderFlash() {
   flashNote.textContent = flashMsg || (!flash.images.length ? "No pictures yet. Add some with 📁 or a link."
     : only ? (canSave() ? "On this device only so far." : "On this device only. To save for every screen, add your GitHub key under 🎵 Music or ✎ Edit.")
     : "✓ Saved for every screen.");
+}
+// ♪ on a picture: give it a sound of its own, or take that away again.
+function flashSoundButton(e, name) {
+  if (e.sound) {
+    const t = e.sound.title || "sound", bad = flashSounds.get(e.sound.src)?.bad;
+    const b = mk("button", "flash-snd on", bad ? "♪ ?" : "♪ ✕");
+    b.title = (bad ? "Couldn't load: " : "Has its own sound: ") + t + ". Press to remove it";
+    b.setAttribute("aria-label", `Remove the sound from ${name}`);
+    b.addEventListener("click", () => {
+      const old = e.sound.src;
+      changeFlash(v => { for (const x of v.images) if (x.src === e.src) delete x.sound; });
+      musicDbDo("readwrite", st => st.delete("flash:" + old)).catch(() => {});
+    });
+    return b;
+  }
+  const b = mk("button", "flash-snd", "＋♪");
+  b.title = "Give this picture its own sound";
+  b.setAttribute("aria-label", `Give ${name} its own sound`);
+  b.addEventListener("click", () => { flashSoundFor = e.src; $f("sound-file").click(); });
+  return b;
+}
+let flashSoundFor = "";              // the picture a sound is being picked for ("" = all of them)
+async function addFlashSound(file, picture) {
+  if (!FLASH_SOUND_EXT.test(file.name) || file.size > 10 * 1024 * 1024) {
+    flashMsg = `Couldn't add ${file.name}: use an mp3, m4a, wav, ogg or flac sound up to 10 MB.`;
+    return renderFlash();
+  }
+  const sound = { src: "device:" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), title: file.name };
+  try { await musicDbDo("readwrite", st => st.put(file, "flash:" + sound.src)); }
+  catch { flashMsg = "Couldn't add the sound: this browser won't store files."; return renderFlash(); }
+  const old = picture ? null : flash.sound;
+  changeFlash(v => { if (!picture) v.sound = sound; else for (const x of v.images) if (x.src === picture) x.sound = sound; });
+  if (old) musicDbDo("readwrite", st => st.delete("flash:" + old.src)).catch(() => {});
 }
 // Use a changed version straight away, then save it for every screen if this device can.
 function changeFlash(change) {
@@ -3960,26 +4074,29 @@ function saveFlash() {
   const mine = flashSaving = flashSaving.catch(() => {}).then(async () => {
     if (mine !== flashSaving) return; // a newer change is waiting: that one saves everything
     try {
-      for (const e of flash.images.filter(e => e.src.startsWith("device:"))) {
+      for (const e of flashFiles(flash).filter(e => e.src.startsWith("device:"))) {
         const old = e.src, file = await musicDbDo("readonly", st => st.get("flash:" + old));
-        if (!file) { flash.images = flash.images.filter(x => x !== e); continue; }
-        const src = await uploadFlashPic(file, e.title);
+        if (!file) {
+          flash.images = flash.images.filter(x => x.src !== old);
+          for (const x of [flash, ...flash.images]) if (x.sound && x.sound.src === old) delete x.sound;
+          continue;
+        }
+        const src = await uploadFlashFile(file, e.title);
         await musicDbDo("readwrite", st => st.put(file, "flash:" + src));
         await musicDbDo("readwrite", st => st.delete("flash:" + old));
-        for (const x of flash.images) if (x.src === old) x.src = src;
-        const p = flashPics.get(old);
-        if (p) { flashPics.delete(old); flashPics.set(src, p); }
+        for (const x of flashFiles(flash)) if (x.src === old) x.src = src;
+        for (const m of [flashPics, flashSounds]) { const p = m.get(old); if (p) { m.delete(old); m.set(src, p); } }
         setFlashDevice({ flash });
       }
       const now = flashClean(flash);
       await writeRaw(FLASH_FILE, now, "ShlawgTV: change the flash pictures");
-      const before = flashClean(flashShared).images.map(e => e.src);
+      const before = flashFiles(flashClean(flashShared)).map(e => e.src);
       flashShared = now;
       if (mine === flashSaving) { setFlashDevice({ flash: now, saved: Date.now() }); flashMsg = savedNote(); }
       // tidy up uploaded pictures nobody uses any more (they stay in the site's history)
       if (musicBackend === "github") for (const src of before) {
-        if (now.images.some(e => e.src === src) || !/^videos\/uploads\/flash-/.test(src)) continue;
-        try { const f = await ghApi("GET", repoPathFor(src)); if (f) await ghApi("DELETE", repoPathFor(src), { message: "ShlawgTV: remove a flash picture", sha: f.sha }); } catch {}
+        if (flashFiles(now).some(e => e.src === src) || !/^(videos\/uploads|music)\/flash-/.test(src)) continue;
+        try { const f = await ghApi("GET", repoPathFor(src)); if (f) await ghApi("DELETE", repoPathFor(src), { message: "ShlawgTV: remove an unused flash file", sha: f.sha }); } catch {}
       }
     } catch (err) {
       flashMsg = `Couldn't save it for every screen: ${err.message} It works on this device.`;
@@ -3989,14 +4106,15 @@ function saveFlash() {
   });
   return mine;
 }
-async function uploadFlashPic(file, title) {
-  const ext = (String(title || file.name).match(FLASH_EXT) || [".png"])[0].toLowerCase();
-  const base = String(title || "picture").replace(FLASH_EXT, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "picture";
-  const name = `flash-${base}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${ext}`, path = "videos/uploads/" + name;
+async function uploadFlashFile(file, title) {
+  const full = String(title || file.name || "picture"), isSound = FLASH_SOUND_EXT.test(full);
+  const ext = (full.match(isSound ? FLASH_SOUND_EXT : FLASH_EXT) || [".png"])[0].toLowerCase();
+  const base = full.replace(isSound ? FLASH_SOUND_EXT : FLASH_EXT, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "picture";
+  const name = `flash-${base}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${ext}`, path = (isSound ? "music/" : "videos/uploads/") + name;
   if (musicBackend === "local") {
-    const r = await fetch("shlawgtv-api/upload-media?name=" + encodeURIComponent(name), { method: "POST", body: file });
+    const r = await fetch(`shlawgtv-api/${isSound ? "upload" : "upload-media"}?name=${encodeURIComponent(name)}`, { method: "POST", body: file });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
-  } else await ghApi("PUT", repoPathFor(path), { message: "ShlawgTV: add a flash picture", content: await fileToB64(file) });
+  } else await ghApi("PUT", repoPathFor(path), { message: `ShlawgTV: add a flash ${isSound ? "sound" : "picture"}`, content: await fileToB64(file) });
   return path;
 }
 async function addFlashFiles(files) {
@@ -4017,12 +4135,24 @@ function addFlashLink() {
   if (!flash.images.some(e => e.src === src)) changeFlash(v => v.images.push({ src }));
 }
 function removeFlashPic(src) {
+  const own = flash.images.find(e => e.src === src)?.sound;
+  if (own) musicDbDo("readwrite", st => st.delete("flash:" + own.src)).catch(() => {});
   changeFlash(v => { v.images = v.images.filter(e => e.src !== src); });
   musicDbDo("readwrite", st => st.delete("flash:" + src)).catch(() => {});
 }
 flashBtn.addEventListener("click", () => { flashPanel.hidden = !flashPanel.hidden; flashMsg = ""; renderFlash(); });
 $f("file").addEventListener("change", e => { const files = [...e.target.files]; e.target.value = ""; if (files.length) addFlashFiles(files); });
 $f("use").addEventListener("click", addFlashLink);
+$f("sound").addEventListener("click", () => { flashSoundFor = ""; $f("sound-file").click(); });
+$f("sound-file").addEventListener("change", e => { const file = e.target.files[0]; e.target.value = ""; if (file) addFlashSound(file, flashSoundFor); });
+$f("sound-off").addEventListener("click", () => {
+  const old = flash.sound;
+  stopFlashSound();
+  changeFlash(v => { delete v.sound; });
+  if (old) musicDbDo("readwrite", st => st.delete("flash:" + old.src)).catch(() => {});
+});
+$f("volume").addEventListener("input", e => { if (flashGain) flashGain.gain.value = e.target.value / 100; });
+$f("volume").addEventListener("change", e => changeFlash(v => { v.volume = Number(e.target.value); }));
 flashUrl.addEventListener("keydown", e => { if (e.key === "Enter") addFlashLink(); });
 $f("on").addEventListener("change", e => changeFlash(v => { v.on = e.target.checked; }));
 $f("ads").addEventListener("change", e => changeFlash(v => { v.ads = e.target.checked; }));
