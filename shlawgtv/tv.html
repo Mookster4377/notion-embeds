@@ -44,14 +44,6 @@
   #tt-wrap iframe, #tt-ad-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
   /* the next TikTok commercial loads out of sight (display: none could stop it loading) */
   #tt-ad-wrap iframe { position: absolute; inset: 0; }
-  /* TikTok's player fills any extra width with blurred copies of the video: keep it exactly as wide as the video */
-  #tt-wrap, #tt-ad-wrap { container-type: size; }
-  #tt-wrap iframe, #tt-ad-wrap iframe {
-    position: absolute; inset: 0; margin: auto;
-    width: min(100cqw, 100cqh * 9 / 16); height: min(100cqh, 100cqw * 16 / 9);
-  }
-  /* ...and outside theater mode and full screen, the whole screen takes the TikTok's shape */
-  body:not(.theater) .screen[data-tiktok]:not(:fullscreen) { align-self: center; aspect-ratio: 9 / 16; max-width: 100%; }
   #tt-ad-wrap iframe.warm { opacity: 0; pointer-events: none; }
   #tt-ad-wrap.warming[hidden] { display: block; opacity: 0; pointer-events: none; }
   .toast {
@@ -67,6 +59,29 @@
   }
   .logo-bug.show { opacity: var(--logo-opacity, .85); }
   .screen:fullscreen { border-radius: 0; }
+  /* ⚡ Flash: a picture over the video for a split second (they're always loaded, just not visible) */
+  .flash { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  .flash img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
+  .flash.fill img { object-fit: cover; }
+  .flash img.show { opacity: 1; }
+  #flash-btn.active { border-color: var(--accent); color: var(--accent); }
+  .flash-panel input[type=number], .flash-panel select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; padding: 4px 6px;
+  }
+  .flash-panel input[type=number] { width: 76px; }
+  .flash-panel label { display: inline-flex; align-items: center; gap: 6px; }
+  .flash-panel .mp-now { white-space: normal; }
+  .flash-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 134px; overflow: auto; flex: none; }
+  .flash-list:empty { display: none; }
+  /* small windows: scroll past the panel instead of squashing the TV */
+  @media (min-width: 761px) {
+    body:not(.theater) main:has(#flash-panel:not([hidden])) { overflow: auto; }
+    body:not(.theater) main:has(#flash-panel:not([hidden])) > * { flex-shrink: 0; }
+    body:not(.theater) main:has(#flash-panel:not([hidden])) .screen { min-height: 260px; }
+  }
+  .flash-item { position: relative; width: 62px; height: 62px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: grid; grid-template: 100% / 100%; place-items: center; text-align: center; font-size: 12px; }
+  .flash-item img { width: 100%; height: 100%; object-fit: contain; border-radius: 7px; }
+  .flash-panel .flash-item button { position: absolute; top: 3px; right: 3px; padding: 0 6px; }
   /* timeline under the video showing where commercials will come */
   .break-bar { display: flex; flex-direction: column; gap: 6px; }
   .break-bar[hidden] { display: none; }
@@ -326,6 +341,7 @@
       <button id="skip-btn" title="Next (→)">Next ⏭</button>
       <button id="guide-btn" title="Show or hide the guide (G)">☰ Guide</button>
       <button id="music-btn" title="Background music that repeats">🎵 Music</button>
+      <button id="flash-btn" title="Show your own pictures or GIFs for a split second, every so often">⚡ Flash</button>
       <button id="plex-btn" title="Connect your Plex server">▶ Plex</button>
       <button id="edit-btn" title="Edit this channel: add videos, rename, reorder, remove">✎ Edit</button>
       <button id="theater-btn" title="Theater mode: a wide screen with the guide underneath (T)">▭ Theater</button>
@@ -350,6 +366,30 @@
       <button id="music-key-save">Save key</button>
       <a id="music-key-help" class="plex-help" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make a key</a>
     </div>
+  </div>
+  <div class="music-panel flash-panel" id="flash-panel" hidden>
+    <div class="mp-row">
+      <label class="mp-file">📁 Add pictures or GIFs<input id="flash-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden></label>
+      <input id="flash-url" type="text" placeholder="…or paste a link to a picture" autocomplete="off" aria-label="Picture link">
+      <button id="flash-use">Use link</button>
+    </div>
+    <div class="flash-list" id="flash-list"></div>
+    <div class="mp-row">
+      <label><input id="flash-on" type="checkbox" checked> On</label>
+      <label>Every <input id="flash-every" type="number" min="1" step="any" value="60">
+        <select id="flash-unit" aria-label="Seconds or minutes"><option value="1">seconds</option><option value="60">minutes</option></select></label>
+      <label>for <input id="flash-seconds" type="number" min="0.05" max="10" step="any" value="0.2"> seconds</label>
+      <label>Order <select id="flash-order"><option value="random">random</option><option value="list">one after another</option></select></label>
+      <label>Size <select id="flash-size"><option value="whole">whole picture</option><option value="fill">fill the screen</option></select></label>
+      <label><input id="flash-ads" type="checkbox" checked> During commercials too</label>
+    </div>
+    <div class="mp-row">
+      <button id="flash-test">⚡ Try it now</button>
+      <button id="flash-share" hidden>Save for every screen</button>
+      <button id="flash-undo" hidden>Undo my changes</button>
+      <span class="mp-now" id="flash-note" role="status"></span>
+    </div>
+    <p class="plex-help">Flashing pictures can trigger seizures in people with photosensitive epilepsy.</p>
   </div>
   <div class="music-panel plex-panel" id="plex-panel" hidden>
     <div class="mp-row">
@@ -379,6 +419,7 @@
     <div class="badge" id="badge" hidden></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <img class="logo-bug" id="logo-bug" alt="" hidden>
+    <div class="flash" id="flash" aria-hidden="true"></div>
     <div class="screen-msg" id="screen-msg"><span id="screen-text">Pick something from the guide to start watching.</span></div>
   </div>
   <div class="break-bar" id="break-bar" hidden>
@@ -783,7 +824,7 @@ function stopVideo() {
   stopTtAd();
   dropWarm();
   plannedBreak = null;
-  if (screenEl.hasAttribute("data-tiktok")) { screenEl.removeAttribute("data-tiktok"); screenEl.dataset.shape = "wide"; }
+  screenEl.dataset.shape = "wide";
   player.pause();
   setPlayerSrc("");
   timeline = null;
@@ -1276,7 +1317,6 @@ function setScreen(which) {
   if (which === "youtube") screenEl.dataset.shape = "wide"; // regular YouTube is 16:9
   if (which === "ytad") screenEl.dataset.shape = "wide";
   if (which === "tiktok" || which === "ttad") screenEl.dataset.shape = "tall";  // TikTok is 9:16
-  screenEl.toggleAttribute("data-tiktok", which === "tiktok" || which === "ttad");
   ytWrap.hidden = which !== "youtube";
   ttWrap.hidden = which !== "tiktok";
   stillEl.hidden = which !== "still";
@@ -3746,6 +3786,257 @@ function updateLogoVisibility() {
   logoEl.classList.toggle("show", show);
 }
 setInterval(updateLogoVisibility, 500);
+
+// ---------- Flash: pictures for a split second (⚡ Flash) ----------
+// Shows one of your pictures or GIFs over whatever's playing, for a moment, every so often. It's kept in flash.json:
+//   { "on": true, "every": 60, "seconds": 0.2, "order": "random", "size": "whole", "ads": true, "images": [{ "src": "…", "title": "…" }] }
+// Like music, changes are saved for every screen when this device can save. Otherwise they stay on this device.
+const FLASH_FILE = "flash.json";
+const FLASH_KEY = "shlawgTv.flash";  // this device's version: { flash, saved } (saved = when it was also saved for everyone)
+const FLASH_EXT = /\.(png|jpe?g|gif|webp)$/i;
+const FLASH_MIN_EVERY = 1;           // never more than one a second: faster flashing can trigger seizures
+const flashBtn = document.getElementById("flash-btn");
+const flashPanel = document.getElementById("flash-panel");
+const flashEl = document.getElementById("flash");
+const flashUrl = document.getElementById("flash-url");
+const flashList = document.getElementById("flash-list");
+const flashNote = document.getElementById("flash-note");
+const $f = id => document.getElementById("flash-" + id);
+let flashShared = null;              // flash.json as loaded
+let flash = flashClean(null);        // the one in use
+let flashWaited = 0, flashTickAt = Date.now(), flashLast = -1, flashBusy = false, flashMsg = "", flashSaving = Promise.resolve();
+const flashPics = new Map();         // src -> { img, url, ready, bad }
+
+function flashClean(v) {
+  v = v && typeof v === "object" ? v : {};
+  const num = (x, d, lo, hi) => { x = Number(x); return x > 0 ? Math.min(hi, Math.max(lo, x)) : d; };
+  return {
+    on: v.on !== false, every: num(v.every, 60, FLASH_MIN_EVERY, 86400), seconds: num(v.seconds, 0.2, 0.05, 10),
+    order: v.order === "list" ? "list" : "random", size: v.size === "fill" ? "fill" : "whole", ads: v.ads !== false,
+    images: (Array.isArray(v.images) ? v.images : []).map(e => (typeof e === "string" ? { src: e } : e)).filter(e => e && typeof e.src === "string" && e.src),
+  };
+}
+function flashDevice() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(FLASH_KEY) || "null"); } catch {}
+  // already saved for everyone: only needed until the website has caught up
+  if (d && d.saved && Date.now() - d.saved > 15 * 60000) { setFlashDevice(null); d = null; }
+  return d && d.flash ? d : null;
+}
+function setFlashDevice(v) { try { if (v) localStorage.setItem(FLASH_KEY, JSON.stringify(v)); else localStorage.removeItem(FLASH_KEY); } catch {} }
+
+async function loadFlash() {
+  try {
+    const r = await fetch(FLASH_FILE, { cache: "no-store" });
+    if (r.ok) flashShared = await r.json();
+  } catch {}
+  if (!flashBusy) useFlash();
+}
+function useFlash() {
+  const d = flashDevice(), next = flashClean(d ? d.flash : flashShared);
+  if (JSON.stringify(next) !== JSON.stringify(flash)) { flash = next; flashLast = -1; }
+  prepareFlashPics();
+  renderFlash();
+}
+
+// The pictures are loaded ahead of time, so they appear the instant they're due.
+async function prepareFlashPics() {
+  const want = new Set(flash.images.map(e => e.src));
+  for (const [src, p] of flashPics) if (!want.has(src)) { p.img.remove(); if (p.url) URL.revokeObjectURL(p.url); flashPics.delete(src); }
+  for (const src of want) {
+    if (flashPics.has(src)) continue;
+    const p = { img: new Image(), url: "", ready: false, bad: false };
+    flashPics.set(src, p);
+    p.img.alt = "";
+    p.img.addEventListener("load", () => { p.ready = true; });
+    p.img.addEventListener("error", () => { p.bad = true; renderFlash(); });
+    flashEl.append(p.img);
+    // files you picked are kept in this browser too
+    let file = null;
+    try { file = await musicDbDo("readonly", st => st.get("flash:" + src)); } catch {}
+    if (flashPics.get(src) !== p) continue;
+    if (file) p.url = URL.createObjectURL(file);
+    else if (src.startsWith("device:")) { p.bad = true; continue; }
+    p.img.src = p.url || src;
+    renderFlash();
+  }
+}
+
+// Is something playing? (Waits while it's paused, stopped or loading.)
+function flashCanShow() {
+  if (mode === "idle" || document.hidden || !screenMsg.hidden) return false;
+  if (!flash.ads && !programOnScreen()) return false;
+  if (tt || ttAd || ytAd || still) return true;
+  if (yt && !yt.inAd) { try { return ytPlayer.getPlayerState() === YT.PlayerState.PLAYING; } catch { return false; } }
+  return !!playerSrc && !player.paused;
+}
+function flashPick() {
+  const ok = flash.images.map((e, i) => i).filter(i => { const p = flashPics.get(flash.images[i].src); return p && p.ready && !p.bad; });
+  if (!ok.length) return -1;
+  if (flash.order === "list") return ok.find(i => i > flashLast) ?? ok[0];
+  const others = ok.length > 1 ? ok.filter(i => i !== flashLast) : ok;
+  return others[Math.floor(Math.random() * others.length)];
+}
+let flashShowing = false;
+async function flashNow(index = flashPick()) {
+  if (index < 0 || flashShowing) return false;
+  flashShowing = true;
+  flashLast = index;
+  const p = flashPics.get(flash.images[index].src);
+  try {
+    if (/\.gif$/i.test(flash.images[index].title || flash.images[index].src)) { const s = p.img.src; p.img.src = ""; p.img.src = s; } // from its first frame
+    await p.img.decode();
+  } catch {}
+  flashEl.classList.toggle("fill", flash.size === "fill");
+  p.img.classList.add("show");
+  // the time counts from when it's really on the screen
+  await new Promise(r => { const t = setTimeout(r, 100); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
+  await new Promise(r => setTimeout(r, flash.seconds * 1000));
+  p.img.classList.remove("show");
+  flashShowing = false;
+  return true;
+}
+setInterval(() => {
+  const now = Date.now(), dt = Math.min(1500, now - flashTickAt);
+  flashTickAt = now;
+  if (!flash.on || !flash.images.length || flashShowing || !flashCanShow()) return;
+  flashWaited += dt;
+  if (flashWaited < flash.every * 1000) return;
+  flashWaited = 0;
+  flashNow();
+}, 50);
+
+// ---- the panel ----
+function renderFlash() {
+  flashBtn.classList.toggle("active", flash.on && flash.images.length > 0);
+  if (flashPanel.hidden) return;
+  $f("on").checked = flash.on;
+  const inMin = flash.every >= 120 && flash.every % 60 === 0;
+  if (document.activeElement !== $f("every")) { $f("every").value = inMin ? flash.every / 60 : flash.every; $f("unit").value = inMin ? "60" : "1"; }
+  if (document.activeElement !== $f("seconds")) $f("seconds").value = flash.seconds;
+  $f("order").value = flash.order;
+  $f("size").value = flash.size;
+  $f("ads").checked = flash.ads;
+  flashList.innerHTML = "";
+  flash.images.forEach((e, i) => {
+    const p = flashPics.get(e.src), box = mk("div", "flash-item");
+    const name = e.title || e.src.split("/").pop();
+    if (p && !p.bad && !p.url && e.src.startsWith("device:")) box.append(mk("span", "", "…"));
+    else if (p && !p.bad) { const im = mk("img"); im.alt = name; im.src = p.url || e.src; box.append(im); }
+    else box.append(mk("span", "mp-err", "Couldn't load"));
+    box.title = name;
+    const x = mk("button", "", "✕");
+    x.title = "Remove this picture";
+    x.setAttribute("aria-label", "Remove " + name);
+    x.addEventListener("click", () => removeFlashPic(e.src));
+    box.append(x);
+    flashList.append(box);
+  });
+  const d = flashDevice(), only = d && !d.saved;
+  $f("test").disabled = !flash.images.length;
+  $f("share").hidden = !(only && canSave());
+  $f("undo").hidden = !(only && !canSave() && flashShared && flashClean(flashShared).images.length);
+  flashNote.classList.toggle("mp-err", /^Couldn't/.test(flashMsg));
+  flashNote.textContent = flashMsg || (!flash.images.length ? "No pictures yet. Add some with 📁 or a link."
+    : only ? (canSave() ? "On this device only so far." : "On this device only. To save for every screen, add your GitHub key under 🎵 Music or ✎ Edit.")
+    : "✓ Saved for every screen.");
+}
+// Use a changed version straight away, then save it for every screen if this device can.
+function changeFlash(change) {
+  const next = flashClean(JSON.parse(JSON.stringify(flash)));
+  change(next);
+  flash = flashClean(next);
+  flashWaited = 0;
+  setFlashDevice({ flash });
+  prepareFlashPics();
+  flashMsg = "";
+  renderFlash();
+  if (canSave()) saveFlash();
+}
+function saveFlash() {
+  flashBusy = true;
+  flashMsg = "Saving for every screen…";
+  renderFlash();
+  const mine = flashSaving = flashSaving.catch(() => {}).then(async () => {
+    if (mine !== flashSaving) return; // a newer change is waiting: that one saves everything
+    try {
+      for (const e of flash.images.filter(e => e.src.startsWith("device:"))) {
+        const old = e.src, file = await musicDbDo("readonly", st => st.get("flash:" + old));
+        if (!file) { flash.images = flash.images.filter(x => x !== e); continue; }
+        const src = await uploadFlashPic(file, e.title);
+        await musicDbDo("readwrite", st => st.put(file, "flash:" + src));
+        await musicDbDo("readwrite", st => st.delete("flash:" + old));
+        for (const x of flash.images) if (x.src === old) x.src = src;
+        const p = flashPics.get(old);
+        if (p) { flashPics.delete(old); flashPics.set(src, p); }
+        setFlashDevice({ flash });
+      }
+      const now = flashClean(flash);
+      await writeRaw(FLASH_FILE, now, "ShlawgTV: change the flash pictures");
+      const before = flashClean(flashShared).images.map(e => e.src);
+      flashShared = now;
+      if (mine === flashSaving) { setFlashDevice({ flash: now, saved: Date.now() }); flashMsg = savedNote(); }
+      // tidy up uploaded pictures nobody uses any more (they stay in the site's history)
+      if (musicBackend === "github") for (const src of before) {
+        if (now.images.some(e => e.src === src) || !/^videos\/uploads\/flash-/.test(src)) continue;
+        try { const f = await ghApi("GET", repoPathFor(src)); if (f) await ghApi("DELETE", repoPathFor(src), { message: "ShlawgTV: remove a flash picture", sha: f.sha }); } catch {}
+      }
+    } catch (err) {
+      flashMsg = `Couldn't save it for every screen: ${err.message} It works on this device.`;
+    }
+    if (mine === flashSaving) flashBusy = false;
+    renderFlash();
+  });
+  return mine;
+}
+async function uploadFlashPic(file, title) {
+  const ext = (String(title || file.name).match(FLASH_EXT) || [".png"])[0].toLowerCase();
+  const base = String(title || "picture").replace(FLASH_EXT, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "picture";
+  const name = `flash-${base}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${ext}`, path = "videos/uploads/" + name;
+  if (musicBackend === "local") {
+    const r = await fetch("shlawgtv-api/upload-media?name=" + encodeURIComponent(name), { method: "POST", body: file });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `error ${r.status}`);
+  } else await ghApi("PUT", repoPathFor(path), { message: "ShlawgTV: add a flash picture", content: await fileToB64(file) });
+  return path;
+}
+async function addFlashFiles(files) {
+  const add = [], bad = [];
+  for (const f of files) {
+    if (!FLASH_EXT.test(f.name) || f.size > 25 * 1024 * 1024) { bad.push(f.name); continue; }
+    const src = "device:" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    try { await musicDbDo("readwrite", st => st.put(f, "flash:" + src)); add.push({ src, title: f.name }); } catch { bad.push(f.name); }
+  }
+  if (add.length) changeFlash(v => v.images.push(...add));
+  if (bad.length) { const t = `Couldn't add ${bad.join(", ")}: use png, jpg, gif or webp pictures up to 25 MB.`; if (add.length) showToast(t, 6000); else { flashMsg = t; renderFlash(); } }
+}
+function addFlashLink() {
+  const src = flashUrl.value.trim();
+  if (!src) return flashUrl.focus();
+  if (!/^https?:\/\//i.test(src)) { flashMsg = "Couldn't add that: paste a link to a picture that starts with https://"; return renderFlash(); }
+  flashUrl.value = "";
+  if (!flash.images.some(e => e.src === src)) changeFlash(v => v.images.push({ src }));
+}
+function removeFlashPic(src) {
+  changeFlash(v => { v.images = v.images.filter(e => e.src !== src); });
+  musicDbDo("readwrite", st => st.delete("flash:" + src)).catch(() => {});
+}
+flashBtn.addEventListener("click", () => { flashPanel.hidden = !flashPanel.hidden; flashMsg = ""; renderFlash(); });
+$f("file").addEventListener("change", e => { const files = [...e.target.files]; e.target.value = ""; if (files.length) addFlashFiles(files); });
+$f("use").addEventListener("click", addFlashLink);
+flashUrl.addEventListener("keydown", e => { if (e.key === "Enter") addFlashLink(); });
+$f("on").addEventListener("change", e => changeFlash(v => { v.on = e.target.checked; }));
+$f("ads").addEventListener("change", e => changeFlash(v => { v.ads = e.target.checked; }));
+$f("order").addEventListener("change", e => changeFlash(v => { v.order = e.target.value; }));
+$f("size").addEventListener("change", e => changeFlash(v => { v.size = e.target.value; }));
+$f("seconds").addEventListener("change", e => { const n = e.target.value; e.target.blur(); changeFlash(v => { v.seconds = n; }); });
+const flashEvery = () => { const n = Number($f("every").value) * Number($f("unit").value); $f("every").blur(); changeFlash(v => { v.every = n; }); };
+$f("every").addEventListener("change", flashEvery);
+$f("unit").addEventListener("change", flashEvery);
+$f("test").addEventListener("click", async () => { if (!(await flashNow()) && !flashShowing) { flashMsg = "Couldn't show a picture yet: none has loaded."; renderFlash(); } });
+$f("share").addEventListener("click", () => saveFlash());
+$f("undo").addEventListener("click", () => { setFlashDevice(null); flashMsg = ""; useFlash(); });
+loadFlash();
+setInterval(loadFlash, 2 * 60 * 1000);
 
 // ---------- Where the commercials are ----------
 // A bar under the video: red marks = commercial breaks, green = sponsor parts SponsorBlock skips.

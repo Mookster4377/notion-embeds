@@ -1,0 +1,9 @@
+{
+  "on": true,
+  "every": 60,
+  "seconds": 0.2,
+  "order": "random",
+  "size": "whole",
+  "ads": true,
+  "images": []
+}
