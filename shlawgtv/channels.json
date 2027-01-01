@@ -27,6 +27,134 @@
     {
       "name": "Autumn",
       "file": "autumn.json"
+    },
+    {
+      "name": "Mallsoft",
+      "file": "mallsoft.json"
+    },
+    {
+      "name": "Midnight",
+      "file": "midnight.json"
+    },
+    {
+      "name": "ZAZA",
+      "file": "zaza.json"
+    },
+    {
+      "name": "Through the Night",
+      "file": "through-the-night.json"
+    },
+    {
+      "name": "Party Time",
+      "file": "party-time.json"
+    },
+    {
+      "name": "Afternoon Mysteries",
+      "file": "afternoon-mysteries.json"
+    },
+    {
+      "name": "Vacation Time",
+      "file": "vacation-time.json"
+    },
+    {
+      "name": "October Lofi",
+      "file": "october-lofi.json"
+    },
+    {
+      "name": "Browsing the Web",
+      "file": "browsing-the-web.json"
+    },
+    {
+      "name": "Day at the Beach",
+      "file": "day-at-the-beach.json"
+    },
+    {
+      "name": "Time to Game",
+      "file": "time-to-game.json"
+    },
+    {
+      "name": "Morning",
+      "file": "morning.json"
+    },
+    {
+      "name": "Studying at School",
+      "file": "studying-at-school.json"
+    },
+    {
+      "name": "Time to Work",
+      "file": "time-to-work.json"
+    },
+    {
+      "name": "Sunrise",
+      "file": "sunrise.json"
+    },
+    {
+      "name": "Afternoon",
+      "file": "afternoon.json"
+    },
+    {
+      "name": "Midnight Aproaches",
+      "file": "midnight-aproaches.json"
+    },
+    {
+      "name": "Global Village Coffeehouse",
+      "file": "global-village-coffeehouse.json"
+    },
+    {
+      "name": "Chillwave - Synthwave - Retrowave",
+      "file": "chillwave-synthwave-retrowave.json"
+    },
+    {
+      "name": "Bangers",
+      "file": "bangers.json"
+    },
+    {
+      "name": "Resident Chill",
+      "file": "resident-chill.json"
+    },
+    {
+      "name": "Urban Exploration",
+      "file": "urban-exploration.json"
+    },
+    {
+      "name": "Tensions Arising",
+      "file": "tensions-arising.json"
+    },
+    {
+      "name": "Sunset",
+      "file": "sunset.json"
+    },
+    {
+      "name": "Winter Chill Mix",
+      "file": "winter-chill-mix.json"
+    },
+    {
+      "name": "Dark Club",
+      "file": "dark-club.json"
+    },
+    {
+      "name": "Exploring the Woods",
+      "file": "exploring-the-woods.json"
+    },
+    {
+      "name": "Relaxing, Watching Scary Movies",
+      "file": "relaxing-watching-scary-movies.json"
+    },
+    {
+      "name": "Seriously Spooked",
+      "file": "seriously-spooked.json"
+    },
+    {
+      "name": "Stopping by School",
+      "file": "stopping-by-school.json"
+    },
+    {
+      "name": "Fairgrounds",
+      "file": "fairgrounds.json"
+    },
+    {
+      "name": "Horror Games",
+      "file": "horror-games.json"
     }
   ],
   "github": {

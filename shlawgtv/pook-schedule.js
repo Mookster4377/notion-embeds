@@ -232,7 +232,8 @@
     const both = list(b.both);
     const first = [...list(b.first), ...both], last = [...list(b.last), ...both];
     if (!first.length && !last.length) return null;
-    return { first, last, shuffle: b.shuffle !== false };
+    // "maxSeconds": cut clips longer than this (0 = play them whole)
+    return { first, last, shuffle: b.shuffle !== false, maxSeconds: Math.max(0, Number(b.maxSeconds) || 0) };
   }
 
   // Picks from a list: at random (never the same one twice in a row) or in order, round and round.

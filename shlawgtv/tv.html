@@ -44,6 +44,14 @@
   #tt-wrap iframe, #tt-ad-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
   /* the next TikTok commercial loads out of sight (display: none could stop it loading) */
   #tt-ad-wrap iframe { position: absolute; inset: 0; }
+  /* TikTok's player fills any extra width with blurred copies of the video: keep it exactly as wide as the video */
+  #tt-wrap, #tt-ad-wrap { container-type: size; }
+  #tt-wrap iframe, #tt-ad-wrap iframe {
+    position: absolute; inset: 0; margin: auto;
+    width: min(100cqw, 100cqh * 9 / 16); height: min(100cqh, 100cqw * 16 / 9);
+  }
+  /* ...and outside theater mode and full screen, the whole screen takes the TikTok's shape */
+  body:not(.theater) .screen[data-tiktok]:not(:fullscreen) { align-self: center; aspect-ratio: 9 / 16; max-width: 100%; }
   #tt-ad-wrap iframe.warm { opacity: 0; pointer-events: none; }
   #tt-ad-wrap.warming[hidden] { display: block; opacity: 0; pointer-events: none; }
   .toast {
@@ -775,6 +783,7 @@ function stopVideo() {
   stopTtAd();
   dropWarm();
   plannedBreak = null;
+  if (screenEl.hasAttribute("data-tiktok")) { screenEl.removeAttribute("data-tiktok"); screenEl.dataset.shape = "wide"; }
   player.pause();
   setPlayerSrc("");
   timeline = null;
@@ -1110,7 +1119,17 @@ function breakAdStart(entry, role) {
   brk.played.add(entry);
   brk.turn = {};
 }
+// Start and end clips can be cut short: "bumpers": { "maxSeconds": 60 }. (TikTok and YouTube ones)
+function clipMax() {
+  const bump = brk && brk.role && channel ? S.parseBreaks(channel.breaks)?.bumpers : null;
+  return (bump && bump.maxSeconds) || Infinity;
+}
 function breakAdClock() {
+  const c = adClock();
+  if (c && (ttAd || ytAd)) c.d = Math.min(c.d, clipMax());
+  return c;
+}
+function adClock() {
   if (still) return { t: still.len - stillLeft(), d: still.len };
   if (ttAd) return ttAd.started ? { t: ttAd.t, d: ttAd.d } : null;
   if (ytAd) { try { return ytAd.started ? { t: ytAdPlayer.getCurrentTime(), d: ytAdPlayer.getDuration() } : null; } catch { return null; } }
@@ -1120,6 +1139,7 @@ function breakTick() {
   if (!brk || !brk.cur) return;
   const c = breakAdClock();
   if (c && c.d > 0) { brk.pos = Math.max(brk.pos, c.t || 0); brk.dur = c.d; }
+  if (c && c.t >= clipMax()) { if (ttAd) finishTtAd(ttAd); else if (ytAd) finishYtAd(ytAd); }
 }
 setInterval(breakTick, 250);
 function breakAdEnd() {
@@ -1256,6 +1276,7 @@ function setScreen(which) {
   if (which === "youtube") screenEl.dataset.shape = "wide"; // regular YouTube is 16:9
   if (which === "ytad") screenEl.dataset.shape = "wide";
   if (which === "tiktok" || which === "ttad") screenEl.dataset.shape = "tall";  // TikTok is 9:16
+  screenEl.toggleAttribute("data-tiktok", which === "tiktok" || which === "ttad");
   ytWrap.hidden = which !== "youtube";
   ttWrap.hidden = which !== "tiktok";
   stillEl.hidden = which !== "still";
@@ -1540,6 +1561,13 @@ function ytPlaylistIds(p, list) {
       const ids = p.getPlaylist();
       if (ids && ids.length) finish(ids);
     }, 300);
+    // When the video it starts on can't be played on other sites, the player never answers (and reports no error):
+    // ask again, starting further in. (The list it returns is the full one either way.)
+    const starts = [2, 5, 12, 30, 70, 150];
+    const retry = setInterval(() => {
+      if (done || !starts.length) return clearInterval(retry);
+      p.cuePlaylist({ list, listType: "playlist", index: starts.shift() });
+    }, 2000);
     p.cuePlaylist({ list, listType: "playlist" });
   });
 }
@@ -2043,7 +2071,7 @@ function hideAdTitle(on) {
   ytAdWrap.classList.toggle("playing", on);
   ytAdWrap.classList.toggle("starting", on);
 }
-function ytAdLeft() { try { return Math.max(0, ytAdPlayer.getDuration() - ytAdPlayer.getCurrentTime()); } catch { return 0; } }
+function ytAdLeft() { try { return Math.max(0, Math.min(ytAdPlayer.getDuration(), clipMax()) - ytAdPlayer.getCurrentTime()); } catch { return 0; } }
 function ytAdState(state) {
   const me = ytAd;
   if (!me) return;
@@ -2131,7 +2159,7 @@ function stopTtAd() {
   if (me) { me.done = true; clearTimeout(me.timer); me.iframe.remove(); }
   ttAdWrap.hidden = true;
 }
-function ttAdLeft() { return ttAd && ttAd.d > 0 ? Math.max(0, ttAd.d - ttAd.t) : NaN; }
+function ttAdLeft() { return ttAd && ttAd.d > 0 ? Math.max(0, Math.min(ttAd.d, clipMax()) - ttAd.t) : NaN; }
 window.addEventListener("message", e => {
   const me = ttAd, warm = ttWarm && e.source === ttWarm.iframe.contentWindow ? ttWarm : null;
   if (e.origin !== TT_ORIGIN || !(warm || (me && e.source === me.iframe.contentWindow))) return;
