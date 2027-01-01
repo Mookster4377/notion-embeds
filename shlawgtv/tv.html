@@ -42,6 +42,10 @@
   #tt-wrap, #tt-ad-wrap { position: absolute; inset: 0; background: #000; }
   #tt-wrap[hidden], #tt-ad-wrap[hidden] { display: none; }
   #tt-wrap iframe, #tt-ad-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* the next TikTok commercial loads out of sight (display: none could stop it loading) */
+  #tt-ad-wrap iframe { position: absolute; inset: 0; }
+  #tt-ad-wrap iframe.warm { opacity: 0; pointer-events: none; }
+  #tt-ad-wrap.warming[hidden] { display: block; opacity: 0; pointer-events: none; }
   .toast {
     position: absolute; left: 12px; bottom: 56px; background: rgba(0,0,0,.75); color: #fff;
     font-size: 13px; padding: 6px 12px; border-radius: 6px; pointer-events: none;
@@ -769,6 +773,8 @@ function stopVideo() {
   stopStill();
   stopYtAd();
   stopTtAd();
+  dropWarm();
+  plannedBreak = null;
   player.pause();
   setPlayerSrc("");
   timeline = null;
@@ -1131,8 +1137,70 @@ async function moreForBreak() {
   const b = brk;
   if (!b || b.skipped || b.duds >= 3 || b.sec >= breakMin()) return null;
   const left = (await adPool()).filter(e => !b.played.has(e));
+  if (b.plan && left.includes(b.plan)) return b.plan; // the one that's been getting ready
   return left.length ? left[Math.floor(Math.random() * left.length)] : null;
 }
+
+// ---------- Getting the next commercial ready ----------
+// A TikTok's player takes a few seconds to open. So shortly before one is due, it's chosen and its player is
+// opened out of sight, paused. Only ever one, and only one that's about to play.
+const READY_AHEAD = 12;   // seconds
+let plannedBreak = null;  // { channel, yt, breaks, queue }: a break in a YouTube show, chosen before it's due
+function plannedQueue() {
+  const p = plannedBreak;
+  plannedBreak = null;
+  if (!p || p.channel !== channel || p.yt !== yt || p.breaks !== JSON.stringify(channel.breaks)) return null;
+  const on = adsOn();
+  return p.queue.every(e => e === p.queue.first || on.includes(e)) ? p.queue : null;
+}
+function readyNext() {
+  if (mode !== "ondemand" || !channel) return;
+  if (yt && !yt.inAd) return readyBreak();
+  if (brk && brk.cur) return readyInBreak();
+  const seg = timeline && timeline.segments[segIndex];
+  if (!yt && seg && seg.kind !== "ad" && seg.src && seg.to - player.currentTime <= READY_AHEAD) readySegment();
+}
+function readySegment() {
+  const next = timeline && timeline.segments[segIndex + 1];
+  if (next && next.kind === "ad") warmTikTok(next.entry);
+}
+// A YouTube show is on: is a break coming up, in the middle or at the end of this video?
+async function readyBreak() {
+  const cur = yt;
+  if (cur.breaking || cur.onTikTok || !ytPlayer || !S.parseBreaks(channel.breaks)) return;
+  let t = 0, d = 0;
+  try { if (ytPlayer.getPlayerState() !== YT.PlayerState.PLAYING) return; t = ytPlayer.getCurrentTime(); d = ytPlayer.getDuration(); } catch { return; }
+  const atEnd = d > 0 && d - t <= READY_AHEAD;
+  const atCut = cur.nextCut - t <= READY_AHEAD && !(d > 0 && cur.nextCut > d - 120);
+  if (!atEnd && !atCut) return;
+  if (atEnd && ytNextOn(cur.i + 1) >= cur.ids.length) return readySegment();
+  if (plannedBreak && plannedBreak.yt === cur) return;
+  const plan = plannedBreak = { channel, yt: cur, breaks: JSON.stringify(channel.breaks), queue: [] };
+  const queue = await makeBreak();
+  if (plannedBreak !== plan) return; // the break began, or something else was picked
+  if (!queue.length) { plannedBreak = null; return; }
+  plan.queue = queue;
+  warmTikTok(queue[0]);
+}
+// A commercial is on: what comes after it? Worked out the same way as when it ends.
+async function readyInBreak() {
+  const b = brk, c = breakAdClock();
+  if (b.role === "last" || b.skipped || b.readyFor === b.turn || !c || !(c.d > 0) || c.d - c.t > READY_AHEAD) return;
+  const turn = b.readyFor = b.turn;
+  const segs = timeline ? timeline.segments : [], after = segs[segIndex + 1];
+  if (!yt && !segs.slice(0, segIndex).some(s => s.kind !== "ad")) return; // a commercial you picked yourself
+  const queued = yt ? yt.adQueue[0] : after && after.kind === "ad" && after.role !== "last" ? after.entry : null;
+  if (queued) return warmTikTok(queued);
+  const last = yt ? yt.adQueue.last : after && after.role === "last" ? after.entry : null;
+  if (!b.role && b.duds < 3 && b.sec + c.d < breakMin()) {
+    const left = (await adPool()).filter(e => !b.played.has(e));
+    if (brk !== b || b.turn !== turn) return;
+    b.plan = left.length ? left[Math.floor(Math.random() * left.length)] : null;
+    if (b.plan) return warmTikTok(b.plan);
+  }
+  warmTikTok(last);
+}
+setInterval(readyNext, 500);
 
 // Tall (9:16) or wide video? On phones the screen changes shape to match.
 player.addEventListener("loadedmetadata", () => {
@@ -1738,6 +1806,12 @@ async function pickBumper(role, not) {
 
 // A whole commercial break: [first bumper] + commercials + [last bumper].
 async function pickBreak() {
+  const planned = plannedQueue();
+  const queue = planned && planned.length ? planned : await makeBreak();
+  if (queue.length) brk = newBreak();
+  return queue;
+}
+async function makeBreak() {
   const breaks = S.parseBreaks(channel.breaks);
   if (!breaks) return [];
   const ads = await pickAds(breaks.ads);
@@ -1747,7 +1821,6 @@ async function pickBreak() {
   const queue = [first, ...ads].filter(Boolean);
   queue.first = first;
   queue.last = last; // kept apart: commercials may be added before it
-  brk = newBreak();
   return queue;
 }
 
@@ -1998,23 +2071,51 @@ function ytAdState(state) {
 // (asShow: an extra TikTok in a playlist, with TikTok's controls, and you can pause it)
 const ttAdWrap = document.getElementById("tt-ad-wrap");
 let ttAd = null;          // { entry, onDone, iframe, t, d, started, done, timer, asShow, muted, quiet, asked, askedSound }
+let ttWarm = null;        // { id, iframe, ready, failed }: the next one, loading out of sight
+function warmTikTok(entry) {
+  const id = entry && S.adTikTokId(entry);
+  if (!id || (ttWarm && ttWarm.id === id)) return;
+  dropWarm();
+  const f = ttAdFrame(id, { autoplay: false });
+  f.classList.add("warm");
+  f.inert = true;
+  ttWarm = { id, iframe: f, ready: false, failed: false };
+  ttAdWrap.classList.add("warming");
+  ttAdWrap.appendChild(f);
+}
+function dropWarm() {
+  if (ttWarm) ttWarm.iframe.remove();
+  ttWarm = null;
+  ttAdWrap.classList.remove("warming");
+}
+function ttAdFrame(id, { autoplay = true, asShow = false, title = "Commercial" } = {}) {
+  const quiet = isMuted() || !hasActivated();
+  const q = new URLSearchParams({
+    autoplay: autoplay ? "1" : "0", loop: "0", controls: asShow ? "1" : "0", music_info: "0", description: "0", rel: "0", closed_caption: "1", muted: quiet ? "1" : "0",
+  });
+  const f = document.createElement("iframe");
+  f.src = `${TT_ORIGIN}/player/v1/${id}?${q}`;
+  f.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+  f.title = title;
+  return f;
+}
 function playTtAd(entry, onDone, asShow = false) {
   stopTtAd();
   setScreen("ttad");
   hideMessage();
-  const quiet = isMuted() || !hasActivated();
-  const q = new URLSearchParams({
-    autoplay: "1", loop: "0", controls: asShow ? "1" : "0", music_info: "0", description: "0", rel: "0", closed_caption: "1", muted: quiet ? "1" : "0",
-  });
-  const f = document.createElement("iframe");
-  f.src = `${TT_ORIGIN}/player/v1/${S.adTikTokId(entry)}?${q}`;
-  f.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
-  f.title = asShow ? entry.title || "TikTok video" : "Commercial";
+  const id = S.adTikTokId(entry);
+  const warm = !asShow && ttWarm && ttWarm.id === id ? ttWarm : null;
+  if (warm) ttWarm = null; // it's on screen now, so it stays
+  dropWarm();
+  const f = warm ? warm.iframe : ttAdFrame(id, { asShow, title: asShow ? entry.title || "TikTok video" : "Commercial" });
   const me = { entry, onDone, iframe: f, t: 0, d: 0, started: false, done: false, timer: 0, asShow, muted: true, quiet: false, asked: 0, askedSound: 0 };
   ttAd = me;
-  ttAdWrap.innerHTML = "";
-  ttAdWrap.appendChild(f);
   me.timer = setTimeout(() => { if (ttAd === me && !me.started) finishTtAd(me); }, 20000);
+  if (!warm) { ttAdWrap.appendChild(f); return; }
+  f.classList.remove("warm");
+  f.inert = false;
+  if (warm.failed) setTimeout(() => finishTtAd(me), 0);
+  else if (warm.ready) { if (isMuted()) ttAdSend("mute"); ttAdSend("play"); } // otherwise it starts once it's ready
 }
 function ttAdSend(type) {
   if (ttAd && ttAd.iframe.contentWindow) ttAd.iframe.contentWindow.postMessage({ type, "x-tiktok-player": true }, TT_ORIGIN);
@@ -2027,17 +2128,22 @@ function finishTtAd(me) {
 function stopTtAd() {
   const me = ttAd;
   ttAd = null;
-  if (me) { me.done = true; clearTimeout(me.timer); }
-  ttAdWrap.innerHTML = "";
+  if (me) { me.done = true; clearTimeout(me.timer); me.iframe.remove(); }
   ttAdWrap.hidden = true;
 }
 function ttAdLeft() { return ttAd && ttAd.d > 0 ? Math.max(0, ttAd.d - ttAd.t) : NaN; }
 window.addEventListener("message", e => {
-  const me = ttAd;
-  if (!me || e.origin !== TT_ORIGIN || e.source !== me.iframe.contentWindow) return;
+  const me = ttAd, warm = ttWarm && e.source === ttWarm.iframe.contentWindow ? ttWarm : null;
+  if (e.origin !== TT_ORIGIN || !(warm || (me && e.source === me.iframe.contentWindow))) return;
   let d = e.data;
   if (typeof d === "string") { try { d = JSON.parse(d); } catch { return; } }
   if (!d || typeof d !== "object") return;
+  if (warm) {
+    if (d.type === "onPlayerReady") warm.ready = true;
+    else if (d.type === "onPlayerError" && !(d.value && d.value.errorCode === 3002)) warm.failed = true;
+    else if (d.type === "onStateChange" && d.value === 1) warm.iframe.contentWindow.postMessage({ type: "pause", "x-tiktok-player": true }, TT_ORIGIN); // not yet
+    return;
+  }
   const value = d.value !== undefined ? d.value : d;
   if (d.type === "onPlayerReady") ttAdSend("play");
   else if (d.type === "onStateChange") {
