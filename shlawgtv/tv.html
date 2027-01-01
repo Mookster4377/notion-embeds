@@ -1593,7 +1593,22 @@ async function playYouTubeSegment(seg, my) {
   yt = { seg, ids, i: 0, my, inAd: false, adQueue: [], pendingI: 0, resumeAt: null, nextCut: Infinity, breaking: false, shuffled };
   // a video you clicked plays even if it's off; otherwise start at the first one that's on
   const start = seg.startIndex != null ? Math.min(Math.max(0, seg.startIndex), ids.length - 1) : ytNextOn(0);
-  if (start < ids.length) return ytLoad(start);
+  if (start < ids.length) {
+    if (!seg.breakFirst) return ytLoad(start);
+    // you pressed Shuffle: a commercial break first, then the first video
+    seg.breakFirst = false; // only once, not when you come back to it
+    const cur = yt;
+    cur.breaking = true;
+    const ads = await makeBreak();
+    if (yt !== cur || my !== session) return;
+    cur.breaking = false;
+    if (!ads.length) return ytLoad(start);
+    cur.i = cur.pendingI = start;
+    cur.adQueue = ads;
+    brk = newBreak();
+    hideMessage();
+    return ytPlayAd();
+  }
   stopYouTube();
   if (segIndex > 0) return advance();
   setScreen("video");
@@ -3888,7 +3903,7 @@ async function playOnDemand(entry, opts = {}) {
     return;
   }
   if (opts.ytStart != null && tl.segments[0].kind === "youtube") tl.segments[0].startIndex = opts.ytStart;
-  if (opts.ytShuffle && tl.segments[0].kind === "youtube") tl.segments[0].shuffle = true;
+  if (opts.ytShuffle && tl.segments[0].kind === "youtube") tl.segments[0].shuffle = tl.segments[0].breakFirst = true;
   timeline = tl;
   playSegment(0);
 }
