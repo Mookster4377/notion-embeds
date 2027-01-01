@@ -2131,7 +2131,9 @@ function warmTikTok(entry) {
   const id = entry && S.adTikTokId(entry);
   if (!id || (ttWarm && ttWarm.id === id)) return;
   dropWarm();
-  const f = ttAdFrame(id, { autoplay: false });
+  // autoplay stays on: with it off, TikTok's player doesn't start up until it's clicked, so it's never ready.
+  // It's paused as soon as it plays (see below).
+  const f = ttAdFrame(id);
   f.classList.add("warm");
   f.inert = true;
   ttWarm = { id, iframe: f, ready: false, failed: false };
@@ -2143,10 +2145,10 @@ function dropWarm() {
   ttWarm = null;
   ttAdWrap.classList.remove("warming");
 }
-function ttAdFrame(id, { autoplay = true, asShow = false, title = "Commercial" } = {}) {
+function ttAdFrame(id, { asShow = false, title = "Commercial" } = {}) {
   const quiet = isMuted() || !hasActivated();
   const q = new URLSearchParams({
-    autoplay: autoplay ? "1" : "0", loop: "0", controls: asShow ? "1" : "0", music_info: "0", description: "0", rel: "0", closed_caption: "1", muted: quiet ? "1" : "0",
+    autoplay: "1", loop: "0", controls: asShow ? "1" : "0", music_info: "0", description: "0", rel: "0", closed_caption: "1", muted: quiet ? "1" : "0",
   });
   const f = document.createElement("iframe");
   f.src = `${TT_ORIGIN}/player/v1/${id}?${q}`;
@@ -2171,7 +2173,14 @@ function playTtAd(entry, onDone, asShow = false) {
   f.classList.remove("warm");
   f.inert = false;
   if (warm.failed) setTimeout(() => finishTtAd(me), 0);
-  else if (warm.ready) { if (isMuted()) ttAdSend("mute"); ttAdSend("play"); } // otherwise it starts once it's ready
+  else if (warm.ready) { if (isMuted()) ttAdSend("mute"); ttAdSend("play"); }
+  else setTimeout(() => {
+    // it starts once it's ready; if that takes too long, open it again
+    if (ttAd !== me || me.ready || me.started) return;
+    f.remove();
+    me.iframe = ttAdFrame(id);
+    ttAdWrap.appendChild(me.iframe);
+  }, 3000);
 }
 function ttAdSend(type) {
   if (ttAd && ttAd.iframe.contentWindow) ttAd.iframe.contentWindow.postMessage({ type, "x-tiktok-player": true }, TT_ORIGIN);
@@ -2201,14 +2210,15 @@ window.addEventListener("message", e => {
     return;
   }
   const value = d.value !== undefined ? d.value : d;
-  if (d.type === "onPlayerReady") ttAdSend("play");
+  if (d.type === "onPlayerReady") { me.ready = true; ttAdSend("play"); }
   else if (d.type === "onStateChange") {
     if (value === 1) me.started = true;
     const refused = Date.now() - me.askedSound < 1500;
     if (value === 2 && !touchedJustNow() && (!me.asShow || refused)) {
       // paused right after turning the sound on: the browser refused it, so carry on muted
       if (refused) { me.quiet = true; ttAdSend("mute"); }
-      setTimeout(() => { if (ttAd === me) ttAdSend("play"); }, 300);
+      const atEnd = !refused && !me.asShow && me.d > 0 && me.d - me.t < 1; // it's over: playing it again would only stutter
+      setTimeout(() => { if (ttAd === me) { if (atEnd) finishTtAd(me); else ttAdSend("play"); } }, 300);
     }
     if (value === 0) finishTtAd(me);
   } else if (d.type === "onCurrentTime") {
@@ -2225,7 +2235,9 @@ window.addEventListener("message", e => {
     me.muted = value === true;
     if (!me.muted) me.asked = 5; // it's on: from here the sound is up to you
   } else if (d.type === "onPlayerError") {
-    if (value && value.errorCode === 3002) { me.quiet = true; ttAdSend("mute"); ttAdSend("play"); } // the browser refused sound: play it muted
+    const code = value && value.errorCode;
+    // the browser refused sound: play it muted (3001 can also mean it's broken, so that's only tried once)
+    if (code === 3002 || (code === 3001 && !me.quiet)) { me.quiet = true; ttAdSend("mute"); ttAdSend("play"); }
     else finishTtAd(me);
   }
 });
