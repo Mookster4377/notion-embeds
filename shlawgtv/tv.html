@@ -29,8 +29,6 @@
     position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: contain; background: #000;
   }
-  /* tall commercials fill the wide screen: zoomed in, with the top and bottom cut off */
-  video.fill { object-fit: cover; }
   #yt-wrap { position: absolute; inset: 0; background: #000; }
   #yt-wrap[hidden] { display: none; }
   #yt-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
@@ -52,13 +50,7 @@
     position: absolute; inset: 0; margin: auto;
     width: min(100cqw, 100cqh * 9 / 16); height: min(100cqh, 100cqw * 16 / 9);
   }
-  /* TikTok commercials fill the whole wide screen instead: zoomed in, with the top and bottom cut off */
-  #tt-ad-wrap { overflow: hidden; }
-  #tt-ad-wrap:not(.show) iframe {
-    inset: auto; left: 50%; top: 50%; margin: 0; max-width: none; transform: translate(-50%, -50%);
-    width: max(100cqw, 100cqh * 9 / 16); height: max(100cqh, 100cqw * 16 / 9);
-  }
-  /* ...and for other TikToks, outside theater mode and full screen, the whole screen takes the TikTok's shape */
+  /* ...and outside theater mode and full screen, the whole screen takes the TikTok's shape */
   body:not(.theater) .screen[data-tiktok]:not(:fullscreen) { align-self: center; aspect-ratio: 9 / 16; max-width: 100%; }
   #tt-ad-wrap iframe.warm { opacity: 0; pointer-events: none; }
   #tt-ad-wrap.warming[hidden] { display: block; opacity: 0; pointer-events: none; }
@@ -1233,10 +1225,7 @@ setInterval(readyNext, 500);
 // Tall (9:16) or wide video? On phones the screen changes shape to match.
 player.addEventListener("loadedmetadata", () => {
   if (!ytWrap.hidden || !player.videoWidth) return;
-  const tall = player.videoHeight > player.videoWidth;
-  const ad = yt ? yt.inAd : timeline?.segments[segIndex]?.kind === "ad"; // tall commercials fill the wide screen
-  player.classList.toggle("fill", tall && ad);
-  screenEl.dataset.shape = tall && !ad ? "tall" : "wide";
+  screenEl.dataset.shape = player.videoHeight > player.videoWidth ? "tall" : "wide";
 });
 
 player.addEventListener("timeupdate", () => {
@@ -1283,12 +1272,11 @@ let ytPlayer = null;
 let yt = null;            // { seg, ids, i, my, inAd, adQueue, pendingI }
 
 // Which player is on screen: "video" (files), "youtube" or "tiktok".
-function setScreen(which, tall = which === "tiktok") {
+function setScreen(which) {
   if (which === "youtube") screenEl.dataset.shape = "wide"; // regular YouTube is 16:9
   if (which === "ytad") screenEl.dataset.shape = "wide";
-  if (which === "ttad") screenEl.dataset.shape = "wide"; // TikTok commercials fill the wide screen
-  if (tall) screenEl.dataset.shape = "tall";             // other TikToks are 9:16
-  screenEl.toggleAttribute("data-tiktok", tall);
+  if (which === "tiktok" || which === "ttad") screenEl.dataset.shape = "tall";  // TikTok is 9:16
+  screenEl.toggleAttribute("data-tiktok", which === "tiktok" || which === "ttad");
   ytWrap.hidden = which !== "youtube";
   ttWrap.hidden = which !== "tiktok";
   stillEl.hidden = which !== "still";
@@ -2158,8 +2146,7 @@ function ttAdFrame(id, { asShow = false, title = "Commercial" } = {}) {
 }
 function playTtAd(entry, onDone, asShow = false) {
   stopTtAd();
-  setScreen("ttad", asShow);
-  ttAdWrap.classList.toggle("show", asShow);
+  setScreen("ttad");
   hideMessage();
   const id = S.adTikTokId(entry);
   const warm = !asShow && ttWarm && ttWarm.id === id ? ttWarm : null;
