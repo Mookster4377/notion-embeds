@@ -67,6 +67,8 @@
   }
   .skip-ad:hover, .skip-ad:focus-visible { background: #fff; color: #000; }
   .skip-ad[hidden] { display: none; }
+  .set-row { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+  #settings-btn.active { border-color: var(--accent); color: var(--accent); }
   /* ⚡ Flash: a picture over the video for a split second (they're always loaded, just not visible) */
   .flash { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
   .flash img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
@@ -355,6 +357,7 @@
       <button id="flash-btn" title="Show your own pictures or GIFs for a split second, with a sound if you like, every so often">⚡ Flash</button>
       <button id="plex-btn" title="Connect your Plex server">▶ Plex</button>
       <button id="edit-btn" title="Edit this channel: add videos, rename, reorder, remove">✎ Edit</button>
+      <button id="settings-btn" title="Settings for this device" aria-expanded="false" aria-controls="settings-panel">⚙ Settings</button>
       <button id="theater-btn" title="Theater mode: a wide screen with the guide underneath (T)">▭ Theater</button>
       <button id="fs-btn" title="Full screen, with the channel logo (F)">⛶ Full screen</button>
     </div>
@@ -377,6 +380,10 @@
       <button id="music-key-save">Save key</button>
       <a id="music-key-help" class="plex-help" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make a key</a>
     </div>
+  </div>
+  <div class="music-panel" id="settings-panel" hidden>
+    <div class="mp-row"><label class="set-row"><input id="set-skip-ad" type="checkbox" checked> Show the Skip commercial button during commercials</label></div>
+    <p class="plex-help">Saved on this device. With the button off, the S key still skips a commercial and Next ⏭ still ends the break.</p>
   </div>
   <div class="music-panel flash-panel" id="flash-panel" hidden>
     <div class="mp-row">
@@ -2515,7 +2522,27 @@ function skipCommercial() {
   ytPlayAd();
 }
 skipAdBtn.addEventListener("click", () => { skipCommercial(); skipAdBtn.blur(); });
-setInterval(() => { const off = !commercialOn(); if (skipAdBtn.hidden !== off) skipAdBtn.hidden = off; }, 200);
+function updateSkipAd() { const off = !skipAdShown || !commercialOn(); if (skipAdBtn.hidden !== off) skipAdBtn.hidden = off; }
+setInterval(updateSkipAd, 200);
+
+// ---------- ⚙ Settings (kept on this device) ----------
+const SKIP_AD_KEY = "shlawgTv.skipButton";
+let skipAdShown = true;
+try { skipAdShown = localStorage.getItem(SKIP_AD_KEY) !== "off"; } catch {}
+const settingsBtn = document.getElementById("settings-btn"), settingsPanel = document.getElementById("settings-panel");
+const setSkipAd = document.getElementById("set-skip-ad");
+setSkipAd.checked = skipAdShown;
+settingsBtn.addEventListener("click", () => {
+  settingsPanel.hidden = !settingsPanel.hidden;
+  settingsBtn.classList.toggle("active", !settingsPanel.hidden);
+  settingsBtn.setAttribute("aria-expanded", String(!settingsPanel.hidden));
+});
+setSkipAd.addEventListener("change", () => {
+  skipAdShown = setSkipAd.checked;
+  try { localStorage.setItem(SKIP_AD_KEY, skipAdShown ? "on" : "off"); } catch {}
+  updateSkipAd();
+  setSkipAd.blur(); // so the remote keys work again
+});
 document.getElementById("prev-btn").addEventListener("click", back);
 
 // ---------- Guide on/off ----------
