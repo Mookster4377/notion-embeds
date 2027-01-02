@@ -59,6 +59,14 @@
   }
   .logo-bug.show { opacity: var(--logo-opacity, .85); }
   .screen:fullscreen { border-radius: 0; }
+  /* top right: YouTube's own Skip Ad button and the video controls are at the bottom */
+  .skip-ad {
+    position: absolute; right: 14px; top: 14px; z-index: 6; cursor: pointer;
+    background: rgba(0,0,0,.72); color: #fff; border: 1px solid rgba(255,255,255,.45); border-radius: 6px;
+    font: inherit; font-weight: 600; padding: 8px 14px;
+  }
+  .skip-ad:hover, .skip-ad:focus-visible { background: #fff; color: #000; }
+  .skip-ad[hidden] { display: none; }
   /* ⚡ Flash: a picture over the video for a split second (they're always loaded, just not visible) */
   .flash { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
   .flash img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
@@ -427,6 +435,7 @@
       <div class="card" id="card" hidden><div class="card-title" id="card-title"></div><div class="card-sub" id="card-sub"></div></div>
     </div>
     <div class="badge" id="badge" hidden></div>
+    <button class="skip-ad" id="skip-ad" title="Skip just this commercial (S). Next ⏭ ends the whole break." hidden>Skip commercial ⏭</button>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <img class="logo-bug" id="logo-bug" alt="" hidden>
     <div class="flash" id="flash" aria-hidden="true"></div>
@@ -1195,8 +1204,10 @@ function breakTick() {
 setInterval(breakTick, 250);
 function breakAdEnd() {
   if (!brk || !brk.cur) return;
-  if (brk.role) { brk.cur = null; return; }
-  const s = brk.dur > 0 && brk.pos >= brk.dur - 2 ? brk.dur : brk.pos;
+  if (brk.role) { brk.cur = null; brk.skipOne = false; return; }
+  // one you skipped counts as if it had played, so skipping makes the break shorter
+  const s = brk.skipOne ? brk.dur || 15 : brk.dur > 0 && brk.pos >= brk.dur - 2 ? brk.dur : brk.pos;
+  brk.skipOne = false;
   brk.duds = s > 0.5 ? 0 : brk.duds + 1; // one that couldn't play
   brk.sec += s;
   brk.cur = null;
@@ -2486,6 +2497,25 @@ function back() {
   playSegment(elapsed > 5 || p < 0 ? start : p);
 }
 document.getElementById("skip-btn").addEventListener("click", skip);
+
+// "Skip commercial", on the screen while one plays: skips just that one. (Next ends the whole break.)
+const skipAdBtn = document.getElementById("skip-ad");
+function commercialOn() {
+  if (mode !== "ondemand" || !brk || !brk.cur) return false; // live TV can't skip
+  if (yt) return !!yt.inAd;
+  const seg = timeline && timeline.segments[segIndex];
+  return !!seg && seg.kind === "ad";
+}
+function skipCommercial() {
+  if (!commercialOn()) return;
+  brk.skipOne = true;
+  skipAdBtn.hidden = true;
+  if (!yt) return advance();
+  stopStill(); stopYtAd(); stopTtAd(); player.pause();
+  ytPlayAd();
+}
+skipAdBtn.addEventListener("click", () => { skipCommercial(); skipAdBtn.blur(); });
+setInterval(() => { const off = !commercialOn(); if (skipAdBtn.hidden !== off) skipAdBtn.hidden = off; }, 200);
 document.getElementById("prev-btn").addEventListener("click", back);
 
 // ---------- Guide on/off ----------
@@ -4578,6 +4608,7 @@ function setupRemote() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "m" || e.key === "M") toggleMute();
     if (e.key === "f" || e.key === "F") document.getElementById("fs-btn").click();
+    if (e.key === "s" || e.key === "S") skipCommercial();
     if (e.key === "g" || e.key === "G") toggleGuide();
     if (e.key === "t" || e.key === "T") theaterBtn.click();
   });
